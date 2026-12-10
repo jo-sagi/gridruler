@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=22">
+  <link rel="stylesheet" href="styles.css?v=27">
   <script>
     (function () {
       try {
@@ -27,8 +27,8 @@
     })();
   </script>
   <script defer src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
-  <script defer src="grid-engine.js?v=22"></script>
-  <script defer src="app.js?v=22"></script>
+  <script defer src="grid-engine.js?v=23"></script>
+  <script defer src="app.js?v=27"></script>
 </head>
 <body>
   <div class="app-shell">
@@ -79,8 +79,10 @@
       <input
         type="file"
         id="file-input"
+        class="file-input-anchor"
         accept="image/*,.heic,.heif,image/heic,image/heif,.pdf,application/pdf"
-        hidden
+        tabindex="-1"
+        aria-hidden="true"
       >
 
       <!-- 左パネル：設定 -->
@@ -88,13 +90,12 @@
         <div class="inspector-scroll">
           <!-- 1. 格子の大きさ -->
           <section class="panel-section">
-            <div class="section-head">
-              <h2 class="section-title">格子の大きさ</h2>
-            </div>
-
-            <div class="segmented" role="tablist" aria-label="格子の指定方法">
-              <button type="button" class="seg-btn is-active" data-mode="count" role="tab" aria-selected="true">格子の数で指定</button>
-              <button type="button" class="seg-btn" data-mode="step" role="tab" aria-selected="false">間隔と画像幅で指定</button>
+            <div class="section-head section-head-inline section-head-mode">
+              <h2 class="section-title">格子</h2>
+              <div class="segmented" role="tablist" aria-label="格子の指定方法">
+                <button type="button" class="seg-btn is-active" data-mode="count" role="tab" aria-selected="true">数を指定</button>
+                <button type="button" class="seg-btn" data-mode="step" role="tab" aria-selected="false">間隔と画像幅を指定</button>
+              </div>
             </div>
 
             <!-- モードA：格子の数（横・縦の2欄、片方を変えるともう一方が自動入力） -->
@@ -155,7 +156,7 @@
           <!-- 3. 色 -->
           <section class="panel-section">
             <div class="section-head section-head-color">
-              <h2 class="section-title">格子の色</h2>
+              <h2 class="section-title">色</h2>
               <div class="preset-swatches" role="group" aria-label="プリセット色（RGBCMYbw）">
                 <button type="button" class="swatch-btn" data-color="#ff0000" style="--swatch:#ff0000" aria-label="赤"></button>
                 <button type="button" class="swatch-btn" data-color="#00c853" style="--swatch:#00c853" aria-label="緑"></button>
@@ -170,8 +171,8 @@
 
             <button type="button" id="btn-palette-toggle" class="btn-palette-bar" aria-expanded="false" aria-controls="rgb-palette">
               <span id="color-preview-dot" class="color-preview-dot"></span>
-              <span class="palette-bar-label">カラーパレット</span>
               <span id="color-code-display" class="palette-bar-code">#ff0000</span>
+              <span class="palette-bar-label">カラーパレットを開く</span>
               <svg class="palette-chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <polyline points="6 9 12 15 18 9"/>
               </svg>

@@ -100,6 +100,7 @@
     inputHeight: document.getElementById('input-height'),
 
     btnPaletteToggle: document.getElementById('btn-palette-toggle'),
+    paletteBarLabel: document.querySelector('.palette-bar-label'),
     colorPreviewDot: document.getElementById('color-preview-dot'),
     colorCodeDisplay: document.getElementById('color-code-display'),
     rgbPalette: document.getElementById('rgb-palette'),
@@ -426,6 +427,9 @@
     state.paletteOpen = Boolean(open);
     el.rgbPalette.classList.toggle('is-hidden', !state.paletteOpen);
     el.btnPaletteToggle.setAttribute('aria-expanded', String(state.paletteOpen));
+    if (el.paletteBarLabel) {
+      el.paletteBarLabel.textContent = state.paletteOpen ? '' : 'カラーパレットを開く';
+    }
   }
 
   function syncPaletteUi(r, g, b, preserveHue) {
@@ -1697,19 +1701,36 @@
      ======================================================================== */
 
   function bindEvents() {
-    // ファイル選択トリガー
-    const openPicker = () => el.fileInput.click();
+    // ファイル選択トリガー（Safari 等のポップオーバーが「ファイルを選択」枠に被りにくいよう下側へアンカー配置）
+    const openPicker = (anchorEl) => {
+      if (el.fileInput && anchorEl && typeof anchorEl.getBoundingClientRect === 'function') {
+        const rect = anchorEl.getBoundingClientRect();
+        const x = Math.max(
+          16,
+          Math.min(window.innerWidth - 16, Math.round(rect.left + rect.width / 2))
+        );
+        const minBelow = Math.round(rect.bottom + 24);
+        const targetY = isMobileLayout()
+          ? Math.max(minBelow, Math.round(window.innerHeight * 0.56))
+          : minBelow;
+        const y = Math.max(16, Math.min(window.innerHeight - 24, targetY));
+        el.fileInput.style.left = `${x}px`;
+        el.fileInput.style.top = `${y}px`;
+        el.fileInput.style.bottom = 'auto';
+      }
+      el.fileInput.click();
+    };
     if (el.emptyDropzone) {
-      el.emptyDropzone.addEventListener('click', openPicker);
+      el.emptyDropzone.addEventListener('click', () => openPicker(el.emptyDropzone));
       el.emptyDropzone.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
-          openPicker();
+          openPicker(el.emptyDropzone);
         }
       });
     }
     if (el.btnTopbarSample) el.btnTopbarSample.addEventListener('click', loadSampleImage);
-    if (el.btnFileChange) el.btnFileChange.addEventListener('click', openPicker);
+    if (el.btnFileChange) el.btnFileChange.addEventListener('click', () => openPicker(el.btnFileChange));
     if (el.btnFileClear) el.btnFileClear.addEventListener('click', clearLoadedFile);
 
     el.fileInput.addEventListener('change', (e) => {
