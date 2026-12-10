@@ -73,8 +73,8 @@
   const el = {
     fileInput: document.getElementById('file-input'),
     btnTopbarSample: document.getElementById('btn-topbar-sample'),
-    topbarFileGroup: document.getElementById('topbar-file-group'),
-    topbarFileChip: document.getElementById('topbar-file-chip'),
+    stageFileGroup: document.getElementById('stage-file-group'),
+    stageFileChip: document.getElementById('stage-file-chip'),
     fileName: document.getElementById('file-name'),
     fileMeta: document.getElementById('file-meta'),
     btnFileChange: document.getElementById('btn-file-change'),
@@ -164,6 +164,15 @@
     focusTimers: [],
   };
 
+  const scrollLock = {
+    active: false,
+    left: 0,
+    top: 0,
+    releaseTimer: null,
+    maxTimer: null,
+    rafId: 0,
+  };
+
   /* ========================================================================
      テーマ（ライト／ダークモード）
      ======================================================================== */
@@ -171,9 +180,7 @@
   function getCurrentTheme() {
     const attr = document.documentElement.getAttribute('data-theme');
     if (attr === 'dark' || attr === 'light') return attr;
-    return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
-      ? 'dark'
-      : 'light';
+    return 'dark';
   }
 
   function applyTheme(theme, persist) {
@@ -590,7 +597,7 @@
 
   function updateFileCardUi() {
     if (!state.sourceType) {
-      if (el.topbarFileGroup) el.topbarFileGroup.classList.add('is-hidden');
+      if (el.stageFileGroup) el.stageFileGroup.classList.add('is-hidden');
       if (el.btnTopbarSample) el.btnTopbarSample.classList.remove('is-hidden');
       el.fileName.textContent = '';
       el.fileMeta.textContent = '';
@@ -603,7 +610,7 @@
       return;
     }
 
-    if (el.topbarFileGroup) el.topbarFileGroup.classList.remove('is-hidden');
+    if (el.stageFileGroup) el.stageFileGroup.classList.remove('is-hidden');
     if (el.btnTopbarSample) el.btnTopbarSample.classList.add('is-hidden');
     if (el.topbar) el.topbar.classList.add('has-file');
     el.fileName.textContent = state.fileName;
@@ -1435,6 +1442,70 @@
     state.needsRecenter = true;
   }
 
+  function clearScrollMomentumLock() {
+    scrollLock.active = false;
+    clearTimeout(scrollLock.releaseTimer);
+    clearTimeout(scrollLock.maxTimer);
+    if (scrollLock.rafId) {
+      cancelAnimationFrame(scrollLock.rafId);
+      scrollLock.rafId = 0;
+    }
+  }
+
+  function scheduleScrollLockRelease(delayMs) {
+    clearTimeout(scrollLock.releaseTimer);
+    scrollLock.releaseTimer = setTimeout(() => {
+      clearScrollMomentumLock();
+      updateFitButtonVisibility();
+    }, delayMs);
+  }
+
+  function fitAndStopScrollMomentum() {
+    if (!state.lastMeta) return;
+    clearScrollMomentumLock();
+
+    // ネイティブ慣性スクロール（iOS Safari / Android Chrome / トラックパッド）の速度を強制ゼロ化
+    el.canvasStage.style.overflow = 'hidden';
+    el.canvasStage.style.webkitOverflowScrolling = 'auto';
+    void el.canvasStage.offsetHeight;
+    el.canvasStage.style.overflow = '';
+    el.canvasStage.style.webkitOverflowScrolling = '';
+
+    resetViewToFit();
+    applyCanvasTransform();
+
+    const rest = getRestingScrollCenter();
+    el.canvasStage.scrollLeft = rest.left;
+    el.canvasStage.scrollTop = rest.top;
+
+    // 遅れて届くコンポジタ／トラックパッド慣性スクロールを短時間ロックしてピタッと止める
+    scrollLock.active = true;
+    scrollLock.left = rest.left;
+    scrollLock.top = rest.top;
+
+    let frames = 0;
+    const pinNextFrames = () => {
+      if (!scrollLock.active) return;
+      el.canvasStage.scrollLeft = scrollLock.left;
+      el.canvasStage.scrollTop = scrollLock.top;
+      frames += 1;
+      if (frames < 4) {
+        scrollLock.rafId = requestAnimationFrame(pinNextFrames);
+      } else {
+        scrollLock.rafId = 0;
+      }
+    };
+    scrollLock.rafId = requestAnimationFrame(pinNextFrames);
+
+    scheduleScrollLockRelease(140);
+    scrollLock.maxTimer = setTimeout(() => {
+      clearScrollMomentumLock();
+      updateFitButtonVisibility();
+    }, 650);
+
+    updateFitButtonVisibility();
+  }
+
   function getRestingScrollCenter() {
     const maxScrollLeft = Math.max(0, el.canvasStage.scrollWidth - el.canvasStage.clientWidth);
     const maxScrollTop = Math.max(0, el.canvasStage.scrollHeight - el.canvasStage.clientHeight);
@@ -1682,7 +1753,7 @@
       });
     };
     setupDropTarget(el.stageViewport);
-    setupDropTarget(el.topbarFileChip);
+    setupDropTarget(el.stageFileChip);
 
     // クリップボード貼付（Ctrl+V）
     window.addEventListener('paste', (e) => {
@@ -1706,19 +1777,6 @@
       const next = getCurrentTheme() === 'dark' ? 'light' : 'dark';
       applyTheme(next, true);
     });
-
-    if (window.matchMedia) {
-      const mq = window.matchMedia('(prefers-color-scheme: dark)');
-      const onMediaChange = (e) => {
-        try {
-          const saved = localStorage.getItem(THEME_STORAGE_KEY);
-          if (saved !== 'dark' && saved !== 'light') {
-            applyTheme(e.matches ? 'dark' : 'light', false);
-          }
-        } catch (_) {}
-      };
-      if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onMediaChange);
-    }
 
     // モード切替（現在の格子構造を維持したまま値を引き継ぐ）
     el.modeBtns.forEach((btn) => {
@@ -2143,24 +2201,47 @@
     el.btnDownload.addEventListener('click', downloadPng);
     el.btnCopy.addEventListener('click', copyPngToClipboard);
 
-    // 全体表示に戻す
+    // 画面に合わせる（慣性スクロール速度をゼロにして中央へピタッと止める）
+    el.zoomFit.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      e.preventDefault();
+      fitAndStopScrollMomentum();
+    });
     el.zoomFit.addEventListener('click', () => {
-      resetViewToFit();
-      applyCanvasTransform();
+      if (!scrollLock.active) {
+        fitAndStopScrollMomentum();
+      }
     });
 
-    // スクロール／パンで中央から移動したら「画面に合わせる」を表示
-    el.canvasStage.addEventListener('scroll', updateFitButtonVisibility, { passive: true });
+    // スクロール／パンで中央から移動したら「画面に合わせる」を表示（慣性ロック中は移動を遮断）
+    el.canvasStage.addEventListener(
+      'scroll',
+      () => {
+        if (scrollLock.active) {
+          if (
+            el.canvasStage.scrollLeft !== scrollLock.left ||
+            el.canvasStage.scrollTop !== scrollLock.top
+          ) {
+            el.canvasStage.scrollLeft = scrollLock.left;
+            el.canvasStage.scrollTop = scrollLock.top;
+          }
+          scheduleScrollLockRelease(120);
+          return;
+        }
+        updateFitButtonVisibility();
+      },
+      { passive: true }
+    );
 
     // ダブルクリックで画面に合わせる ↔ 100%（または200%）切替
     el.canvasStage.addEventListener('dblclick', (e) => {
       if (!state.lastMeta) return;
       if (state.zoomMode === 'fit' && isViewNearCenter()) {
+        clearScrollMomentumLock();
         const fitScale = computeFitScale();
         setManualZoom(fitScale < 0.95 ? 1 : 2, e.clientX, e.clientY);
       } else {
-        resetViewToFit();
-        applyCanvasTransform();
+        fitAndStopScrollMomentum();
       }
     });
 
@@ -2170,8 +2251,15 @@
       (e) => {
         if (!state.lastMeta) return;
         if (!e.ctrlKey && !e.metaKey) {
+          if (scrollLock.active) {
+            e.preventDefault();
+            el.canvasStage.scrollLeft = scrollLock.left;
+            el.canvasStage.scrollTop = scrollLock.top;
+            scheduleScrollLockRelease(120);
+          }
           return;
         }
+        clearScrollMomentumLock();
         e.preventDefault();
         const rawDy =
           e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 100 : e.deltaY;
@@ -2186,6 +2274,7 @@
 
     // ドラッグパン（マウス操作でスクロール位置を1:1移動。タッチ1本指はネイティブ慣性スクロールに任せる）
     el.canvasStage.addEventListener('pointerdown', (e) => {
+      clearScrollMomentumLock();
       if (e.pointerType === 'touch' || e.button !== 0 || !state.lastMeta) return;
       const canScroll =
         el.canvasStage.scrollWidth > el.canvasStage.clientWidth + 1 ||
@@ -2207,7 +2296,9 @@
       state.panStartScrollLeft = el.canvasStage.scrollLeft;
       state.panStartScrollTop = el.canvasStage.scrollTop;
       el.canvasStage.classList.add('is-panning');
-      el.canvasStage.setPointerCapture(e.pointerId);
+      try {
+        el.canvasStage.setPointerCapture(e.pointerId);
+      } catch (_) {}
     });
 
     el.canvasStage.addEventListener('pointermove', (e) => {
@@ -2242,6 +2333,7 @@
     el.canvasStage.addEventListener(
       'touchstart',
       (e) => {
+        clearScrollMomentumLock();
         if (!state.lastMeta || e.touches.length !== 2) return;
         const { dist } = getTouchMetrics(e.touches);
         if (dist < 10) return;

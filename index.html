@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ja">
+<html lang="ja" data-theme="dark">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content">
@@ -16,20 +16,19 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=20">
+  <link rel="stylesheet" href="styles.css?v=22">
   <script>
     (function () {
       try {
         var saved = localStorage.getItem('koushi-grid-web:theme:v1');
-        var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-        var theme = saved === 'dark' || saved === 'light' ? saved : (prefersDark ? 'dark' : 'light');
+        var theme = saved === 'light' || saved === 'dark' ? saved : 'dark';
         document.documentElement.setAttribute('data-theme', theme);
       } catch (_) {}
     })();
   </script>
   <script defer src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
-  <script defer src="grid-engine.js?v=20"></script>
-  <script defer src="app.js?v=20"></script>
+  <script defer src="grid-engine.js?v=22"></script>
+  <script defer src="app.js?v=22"></script>
 </head>
 <body>
   <div class="app-shell">
@@ -49,17 +48,6 @@
       </div>
 
       <button type="button" id="btn-topbar-sample" class="topbar-sample-btn">サンプル画像で試す</button>
-
-      <div id="topbar-file-group" class="topbar-file-group is-hidden">
-        <div id="topbar-file-chip" class="topbar-file-chip">
-          <span id="file-name" class="topbar-file-name"></span>
-          <span id="file-meta" class="topbar-file-meta"></span>
-        </div>
-        <div class="topbar-file-actions" role="group" aria-label="ファイル操作">
-          <button type="button" id="btn-file-change" class="topbar-action-btn">変更</button>
-          <button type="button" id="btn-file-clear" class="topbar-clear-btn" title="ファイルをクリア" aria-label="ファイルをクリア">×</button>
-        </div>
-      </div>
 
       <div id="topbar-pdf-nav" class="topbar-pdf-nav is-hidden" role="group" aria-label="PDFページ切替">
         <button type="button" id="stage-pdf-prev" class="topbar-pdf-btn" aria-label="前のページ">‹</button>
@@ -318,6 +306,19 @@
         <div id="stage-viewport" class="stage-viewport" aria-label="プレビュー領域">
           <div class="stage-top-bar">
             <div class="stage-top-left">
+              <div id="stage-file-group" class="stage-file-group is-hidden">
+                <div id="stage-file-chip" class="stage-file-chip">
+                  <span id="file-name" class="stage-file-name"></span>
+                  <span id="file-meta" class="stage-file-meta"></span>
+                </div>
+                <div class="stage-file-actions" role="group" aria-label="ファイル操作">
+                  <button type="button" id="btn-file-change" class="stage-action-btn">変更</button>
+                  <button type="button" id="btn-file-clear" class="stage-clear-btn" title="ファイルをクリア" aria-label="ファイルをクリア">×</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="stage-top-right">
               <button type="button" id="btn-compare" class="stage-pill-btn is-hidden" title="押している間、格子なしの元画像を表示" aria-label="押している間、格子なしの元画像を表示">
                 <span class="eye-icon-wrap" aria-hidden="true">
                   <svg class="icon-eye-open" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -333,9 +334,8 @@
                 </span>
                 元画像
               </button>
+              <button type="button" id="btn-kb-done" class="stage-kb-done" aria-label="入力を完了してキーボードを閉じる">完了</button>
             </div>
-
-            <button type="button" id="btn-kb-done" class="stage-kb-done" aria-label="入力を完了してキーボードを閉じる">完了</button>
           </div>
 
           <!-- 初期エンプティ状態 -->
