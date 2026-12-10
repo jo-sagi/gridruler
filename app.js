@@ -118,6 +118,7 @@
     inputLineWidth: document.getElementById('input-line-width'),
     inputTextSize: document.getElementById('input-text-size'),
     inputOutputName: document.getElementById('input-output-name'),
+    advancedDetails: document.querySelector('.advanced-details'),
 
     errorBanner: document.getElementById('error-banner'),
     warningBanner: document.getElementById('warning-banner'),
@@ -736,6 +737,7 @@
     updateFileCardUi();
     syncCountInputs(false);
     syncSizeInputs(false);
+    syncMobileStageHeight();
   }
 
   async function handleFile(file) {
@@ -931,32 +933,36 @@
   }
 
   /**
-   * 動作確認用のサンプル画像（1440×760、縦380：横720比率）をブラウザ内で生成する。
+   * 動作確認用のサンプル画像（4320×2280、縦380：横720比率）をブラウザ内で生成する。
    */
   async function loadSampleImage() {
     setError(null);
     setWarning(null);
 
-    const w = 1440;
-    const h = 760;
+    const scale = 3;
+    const baseW = 1440;
+    const baseH = 760;
+    const w = baseW * scale;
+    const h = baseH * scale;
     const c = document.createElement('canvas');
     c.width = w;
     c.height = h;
     const ctx = c.getContext('2d');
+    ctx.scale(scale, scale);
 
     // 夜空のグラデーション
-    const sky = ctx.createLinearGradient(0, 0, 0, h);
+    const sky = ctx.createLinearGradient(0, 0, 0, baseH);
     sky.addColorStop(0, '#0f172a');
     sky.addColorStop(0.55, '#1e3a5f');
     sky.addColorStop(1, '#335c81');
     ctx.fillStyle = sky;
-    ctx.fillRect(0, 0, w, h);
+    ctx.fillRect(0, 0, baseW, baseH);
 
     // 淡い月
     ctx.save();
     ctx.fillStyle = '#fef9c3';
     ctx.shadowColor = 'rgba(254, 249, 195, 0.5)';
-    ctx.shadowBlur = 36;
+    ctx.shadowBlur = 36 * scale;
     ctx.beginPath();
     ctx.arc(1116, 178, 54, 0, Math.PI * 2);
     ctx.fill();
@@ -969,8 +975,8 @@
       return seed / 4294967296;
     };
     for (let i = 0; i < 140; i++) {
-      const sx = rand() * w;
-      const sy = rand() * (h * 0.68);
+      const sx = rand() * baseW;
+      const sy = rand() * (baseH * 0.68);
       const sr = 1 + rand() * 2.2;
       ctx.fillStyle = `rgba(255, 255, 255, ${0.35 + rand() * 0.65})`;
       ctx.beginPath();
@@ -981,11 +987,11 @@
     // 遠景の丘
     ctx.fillStyle = '#1e293b';
     ctx.beginPath();
-    ctx.moveTo(0, h);
+    ctx.moveTo(0, baseH);
     ctx.lineTo(0, 525);
     ctx.quadraticCurveTo(324, 415, 684, 508);
-    ctx.quadraticCurveTo(1062, 592, 1440, 456);
-    ctx.lineTo(1440, h);
+    ctx.quadraticCurveTo(1062, 592, baseW, 456);
+    ctx.lineTo(baseW, baseH);
     ctx.closePath();
     ctx.fill();
 
@@ -1006,7 +1012,7 @@
       ctx.fillStyle = '#0f172a';
       ctx.fillRect(bx, by, bw, bh);
       // 窓の明かり
-      for (let wy = by + 20; wy < h - 24; wy += 32) {
+      for (let wy = by + 20; wy < baseH - 24; wy += 32) {
         for (let wx = bx + 16; wx < bx + bw - 20; wx += 25) {
           if (rand() > 0.38) {
             ctx.fillStyle = rand() > 0.25 ? '#fde68a' : '#bae6fd';
@@ -1118,6 +1124,7 @@
       updateOutputButtons(true);
       updateStatusAndHints(meta);
       positionCompareOverlay(meta);
+      syncMobileStageHeight();
       applyCanvasTransform();
     } catch (err) {
       if (seq !== state.renderSeq) return;
@@ -1142,13 +1149,36 @@
      ズーム・スクロール・パン操作
      ======================================================================== */
 
+  function syncMobileStageHeight() {
+    if (window.innerWidth > 860) {
+      el.stageViewport.style.height = '';
+      return;
+    }
+    const cw = el.previewCanvas.width;
+    const ch = el.previewCanvas.height;
+    if (!state.lastMeta || !cw || !ch) {
+      el.stageViewport.style.height = '';
+      return;
+    }
+
+    const viewportW = el.stageViewport.clientWidth || window.innerWidth;
+    const availW = Math.max(120, viewportW - 24);
+    const idealImgH = (availW * ch) / cw;
+    const padY = 54; // 上40px + 下14px
+    const minH = 160;
+    const maxH = Math.max(220, Math.round(window.innerHeight * 0.44));
+    const targetH = Math.max(minH, Math.min(maxH, Math.ceil(idealImgH + padY)));
+    el.stageViewport.style.height = `${targetH}px`;
+  }
+
   function computeFitScale() {
     const cw = el.previewCanvas.width;
     const ch = el.previewCanvas.height;
     if (!cw || !ch) return 1;
 
-    const padX = window.innerWidth <= 860 ? 32 : 64;
-    const padY = window.innerWidth <= 860 ? 96 : 116;
+    const isMobile = window.innerWidth <= 860;
+    const padX = isMobile ? 24 : 64;
+    const padY = isMobile ? 54 : 116;
     const availW = Math.max(40, el.canvasStage.clientWidth - padX);
     const availH = Math.max(40, el.canvasStage.clientHeight - padY);
     return Math.min(availW / cw, availH / ch, 1);
@@ -1576,6 +1606,16 @@
       state.outputNameEdited = el.inputOutputName.value.trim().length > 0;
     });
 
+    if (el.advancedDetails) {
+      el.advancedDetails.addEventListener('toggle', () => {
+        if (el.advancedDetails.open) {
+          requestAnimationFrame(() => {
+            el.advancedDetails.scrollIntoView({ behavior: 'smooth', block: 'end' });
+          });
+        }
+      });
+    }
+
     // PDF ページ・DPI
     const updatePdfPage = (nextPage) => {
       if (state.sourceType !== 'pdf') return;
@@ -1765,6 +1805,7 @@
 
     // リサイズ追従
     window.addEventListener('resize', () => {
+      syncMobileStageHeight();
       if (!state.lastMeta) return;
       if (state.zoomMode === 'fit' || state.zoomScale <= computeFitScale() + 0.001) {
         resetViewToFit();
