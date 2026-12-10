@@ -46,6 +46,7 @@
     // プレビュー・ズーム
     zoomMode: 'fit',      // 'fit' | 'manual'
     zoomScale: 1,
+    needsRecenter: true,
     isPanning: false,
     panStartX: 0,
     panStartY: 0,
@@ -71,15 +72,17 @@
   // DOM 要素参照
   const el = {
     fileInput: document.getElementById('file-input'),
-    fileDropzone: document.getElementById('file-dropzone'),
+    btnTopbarSample: document.getElementById('btn-topbar-sample'),
+    topbarFileGroup: document.getElementById('topbar-file-group'),
+    topbarFileChip: document.getElementById('topbar-file-chip'),
     fileName: document.getElementById('file-name'),
     fileMeta: document.getElementById('file-meta'),
-    btnFileAction: document.getElementById('btn-file-action'),
+    btnFileChange: document.getElementById('btn-file-change'),
+    btnFileClear: document.getElementById('btn-file-clear'),
 
     topbar: document.getElementById('topbar'),
     btnTheme: document.getElementById('btn-theme'),
-    btnEmptyOpen: document.getElementById('btn-empty-open'),
-    btnEmptySample: document.getElementById('btn-empty-sample'),
+    emptyDropzone: document.getElementById('empty-dropzone'),
 
     pdfDpiRow: document.getElementById('pdf-dpi-row'),
     pdfDpi: document.getElementById('pdf-dpi'),
@@ -118,11 +121,11 @@
     inputLineWidth: document.getElementById('input-line-width'),
     inputTextSize: document.getElementById('input-text-size'),
     inputOutputName: document.getElementById('input-output-name'),
-    btnAdvancedToggle: document.getElementById('btn-advanced-toggle'),
-    advancedBody: document.getElementById('advanced-body'),
+    btnDetailToggle: document.getElementById('btn-detail-toggle'),
+    detailBody: document.getElementById('detail-body'),
 
-    errorBanner: document.getElementById('error-banner'),
-    warningBanner: document.getElementById('warning-banner'),
+    errorNotice: document.getElementById('error-notice'),
+    warningNotice: document.getElementById('warning-notice'),
 
     btnDownload: document.getElementById('btn-download'),
     btnCopy: document.getElementById('btn-copy'),
@@ -132,6 +135,7 @@
     loadingOverlay: document.getElementById('loading-overlay'),
     loadingLabel: document.getElementById('loading-label'),
     canvasStage: document.getElementById('canvas-stage'),
+    canvasScrollInner: document.getElementById('canvas-scroll-inner'),
     previewCanvas: document.getElementById('preview-canvas'),
     compareCanvas: document.getElementById('compare-canvas'),
 
@@ -508,21 +512,21 @@
 
   function setError(message) {
     if (message) {
-      el.errorBanner.textContent = message;
-      el.errorBanner.classList.remove('is-hidden');
+      el.errorNotice.textContent = message;
+      el.errorNotice.classList.remove('is-hidden');
     } else {
-      el.errorBanner.textContent = '';
-      el.errorBanner.classList.add('is-hidden');
+      el.errorNotice.textContent = '';
+      el.errorNotice.classList.add('is-hidden');
     }
   }
 
   function setWarning(message) {
     if (message) {
-      el.warningBanner.textContent = message;
-      el.warningBanner.classList.remove('is-hidden');
+      el.warningNotice.textContent = message;
+      el.warningNotice.classList.remove('is-hidden');
     } else {
-      el.warningBanner.textContent = '';
-      el.warningBanner.classList.add('is-hidden');
+      el.warningNotice.textContent = '';
+      el.warningNotice.classList.add('is-hidden');
     }
   }
 
@@ -586,32 +590,25 @@
 
   function updateFileCardUi() {
     if (!state.sourceType) {
-      el.fileDropzone.classList.remove('has-file');
-      el.fileName.textContent = 'ファイルを選択';
-      el.fileMeta.textContent = 'JPG / PNG / SVG / PDF';
-      el.btnFileAction.textContent = 'サンプルで試す';
+      if (el.topbarFileGroup) el.topbarFileGroup.classList.add('is-hidden');
+      if (el.btnTopbarSample) el.btnTopbarSample.classList.remove('is-hidden');
+      el.fileName.textContent = '';
+      el.fileMeta.textContent = '';
       el.pdfDpiRow.classList.add('is-hidden');
       el.btnCompare.classList.add('is-hidden');
       el.stagePdfNav.classList.add('is-hidden');
-      if (el.topbar) el.topbar.classList.remove('has-pdf-nav');
+      if (el.topbar) {
+        el.topbar.classList.remove('has-file', 'has-pdf-nav');
+      }
       return;
     }
 
-    el.fileDropzone.classList.add('has-file');
+    if (el.topbarFileGroup) el.topbarFileGroup.classList.remove('is-hidden');
+    if (el.btnTopbarSample) el.btnTopbarSample.classList.add('is-hidden');
+    if (el.topbar) el.topbar.classList.add('has-file');
     el.fileName.textContent = state.fileName;
     const dimText = `${state.imageWidth} × ${state.imageHeight} px`;
-    el.fileMeta.textContent = '';
-    if (state.fileFormat) {
-      const fmtSpan = document.createElement('span');
-      fmtSpan.className = 'file-meta-fmt';
-      fmtSpan.textContent = state.fileFormat;
-      const dimSpan = document.createElement('span');
-      dimSpan.textContent = dimText;
-      el.fileMeta.append(fmtSpan, ' ', dimSpan);
-    } else {
-      el.fileMeta.textContent = dimText;
-    }
-    el.btnFileAction.textContent = 'クリア';
+    el.fileMeta.textContent = state.fileFormat ? `${state.fileFormat}\u00A0\u00A0${dimText}` : dimText;
     el.btnCompare.classList.remove('is-hidden');
 
     if (state.sourceType === 'pdf') {
@@ -1267,7 +1264,7 @@
     if (!isMobileLayout() || !target || !el.inspectorScroll || !el.inspectorScroll.contains(target)) {
       return;
     }
-    const anchor = target.closest('.field, .adv-grid-row, .rgb-row') || target;
+    const anchor = target.closest('.field, .option-row, .rgb-row') || target;
     const containerRect = el.inspectorScroll.getBoundingClientRect();
     const anchorRect = anchor.getBoundingClientRect();
     const targetRect = target.getBoundingClientRect();
@@ -1352,13 +1349,15 @@
 
     const layoutChanged = prevKbOpen !== nextKbOpen || Math.abs(prevVvHeight - vvH) >= 4;
     if (layoutChanged) {
+      const wasCentered = isViewNearCenter();
       syncMobileStageHeight();
       if (state.lastMeta) {
-        if (state.zoomMode === 'fit' || state.zoomScale <= computeFitScale() + 0.001) {
-          resetViewToFit();
+        if (state.zoomMode === 'fit') {
+          if (wasCentered) state.needsRecenter = true;
           applyCanvasTransform();
         } else {
-          updatePannableState();
+          state.zoomScale = Math.max(computeFitScale() * 0.5, state.zoomScale);
+          applyCanvasTransform();
         }
       }
     }
@@ -1433,6 +1432,45 @@
 
   function resetViewToFit() {
     state.zoomMode = 'fit';
+    state.needsRecenter = true;
+  }
+
+  function getRestingScrollCenter() {
+    const maxScrollLeft = Math.max(0, el.canvasStage.scrollWidth - el.canvasStage.clientWidth);
+    const maxScrollTop = Math.max(0, el.canvasStage.scrollHeight - el.canvasStage.clientHeight);
+    const isMobile = isMobileLayout();
+    const isKbOpen = isMobile && mobileViewport.kbOpen;
+    // 上下の操作UIと重なりにくい光学的中央オフセット（モバイルは元画像ボタン分の下余白補正）
+    const offsetY = isKbOpen ? -12 : isMobile ? -13 : 10;
+    return {
+      left: Math.round(maxScrollLeft / 2),
+      top: Math.max(0, Math.min(maxScrollTop, Math.round(maxScrollTop / 2 + offsetY))),
+    };
+  }
+
+  function isViewNearCenter() {
+    const rest = getRestingScrollCenter();
+    return (
+      Math.abs(el.canvasStage.scrollLeft - rest.left) <= 12 &&
+      Math.abs(el.canvasStage.scrollTop - rest.top) <= 12
+    );
+  }
+
+  function updateFitButtonVisibility() {
+    if (!state.lastMeta) {
+      el.zoomToolbar.classList.remove('is-visible');
+      el.zoomToolbar.setAttribute('aria-hidden', 'true');
+      el.zoomFit.tabIndex = -1;
+      return;
+    }
+    const fitScale = computeFitScale();
+    const isScaleChanged =
+      state.zoomMode === 'manual' && Math.abs(state.zoomScale - fitScale) > fitScale * 0.01;
+    const isPannedAway = !isViewNearCenter();
+    const showFit = isScaleChanged || isPannedAway;
+    el.zoomToolbar.classList.toggle('is-visible', showFit);
+    el.zoomToolbar.setAttribute('aria-hidden', String(!showFit));
+    el.zoomFit.tabIndex = showFit ? 0 : -1;
   }
 
   function updatePannableState() {
@@ -1448,8 +1486,12 @@
     if (!cw || !ch) return;
 
     const fitScale = computeFitScale();
-    if (state.zoomMode === 'manual' && state.zoomScale <= fitScale + 0.001) {
-      state.zoomMode = 'fit';
+    const minScale = fitScale * 0.5;
+    if (state.zoomMode === 'manual') {
+      state.zoomScale = Math.max(minScale, Math.min(8, state.zoomScale));
+      if (Math.abs(state.zoomScale - fitScale) <= fitScale * 0.01) {
+        state.zoomMode = 'fit';
+      }
     }
 
     const hasAnchor =
@@ -1470,14 +1512,26 @@
     const scale = state.zoomMode === 'fit' ? fitScale : state.zoomScale;
     state.zoomScale = scale;
 
+    const shouldRecenter =
+      state.zoomMode === 'fit' && (state.needsRecenter || (!hasAnchor && isViewNearCenter()));
+
+    // 画像の四辺・四隅をプレビュー中央まで移動できるよう、上下左右にビューポート半分の余白を確保
+    if (el.canvasScrollInner) {
+      const padX = Math.max(32, Math.ceil(el.canvasStage.clientWidth / 2));
+      const padY = Math.max(32, Math.ceil(el.canvasStage.clientHeight / 2));
+      el.canvasScrollInner.style.padding = `${padY}px ${padX}px`;
+    }
+
     const displayW = Math.max(1, Math.round(cw * scale));
     const displayH = Math.max(1, Math.round(ch * scale));
     el.previewCanvas.style.width = `${displayW}px`;
     el.previewCanvas.style.height = `${displayH}px`;
 
-    if (state.zoomMode === 'fit') {
-      el.canvasStage.scrollLeft = 0;
-      el.canvasStage.scrollTop = 0;
+    if (shouldRecenter) {
+      const rest = getRestingScrollCenter();
+      el.canvasStage.scrollLeft = rest.left;
+      el.canvasStage.scrollTop = rest.top;
+      state.needsRecenter = false;
     } else if (hasAnchor) {
       const nextRect = el.previewCanvas.getBoundingClientRect();
       const nextPointX = nextRect.left + ratioX * nextRect.width;
@@ -1486,10 +1540,7 @@
       el.canvasStage.scrollTop += nextPointY - anchorClientY;
     }
 
-    const isZoomed = Boolean(state.lastMeta) && state.zoomMode === 'manual';
-    el.zoomToolbar.classList.toggle('is-visible', isZoomed);
-    el.zoomToolbar.setAttribute('aria-hidden', String(!isZoomed));
-    el.zoomFit.tabIndex = isZoomed ? 0 : -1;
+    updateFitButtonVisibility();
     updatePannableState();
   }
 
@@ -1503,12 +1554,13 @@
 
   function setManualZoom(nextScale, anchorClientX, anchorClientY) {
     const fitScale = computeFitScale();
-    if (nextScale <= fitScale + 0.001) {
+    const minScale = fitScale * 0.5;
+    const clamped = Math.max(minScale, Math.min(8, nextScale));
+    if (Math.abs(clamped - fitScale) <= fitScale * 0.01) {
       resetViewToFit();
       applyCanvasTransform();
       return;
     }
-    const clamped = Math.min(8, nextScale);
     state.zoomMode = 'manual';
     state.zoomScale = clamped;
     const center = getStageCenterPoint();
@@ -1576,21 +1628,18 @@
   function bindEvents() {
     // ファイル選択トリガー
     const openPicker = () => el.fileInput.click();
-    el.btnEmptyOpen.addEventListener('click', openPicker);
-    el.btnFileAction.addEventListener('click', () => {
-      if (state.sourceType) {
-        clearLoadedFile();
-      } else {
-        loadSampleImage();
-      }
-    });
-    el.fileDropzone.addEventListener('click', openPicker);
-    el.fileDropzone.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        openPicker();
-      }
-    });
+    if (el.emptyDropzone) {
+      el.emptyDropzone.addEventListener('click', openPicker);
+      el.emptyDropzone.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          openPicker();
+        }
+      });
+    }
+    if (el.btnTopbarSample) el.btnTopbarSample.addEventListener('click', loadSampleImage);
+    if (el.btnFileChange) el.btnFileChange.addEventListener('click', openPicker);
+    if (el.btnFileClear) el.btnFileClear.addEventListener('click', clearLoadedFile);
 
     el.fileInput.addEventListener('change', (e) => {
       const file = e.target.files && e.target.files[0];
@@ -1598,11 +1647,19 @@
       e.target.value = '';
     });
 
-    // サンプル（エンプティ状態）
-    el.btnEmptySample.addEventListener('click', loadSampleImage);
+    // スマホの長押し選択・コンテキストメニューを抑止（入力欄のみ許可）
+    document.addEventListener('contextmenu', (e) => {
+      const isCoarseTouch = Boolean(
+        window.matchMedia && window.matchMedia('(pointer: coarse)').matches
+      );
+      if (isCoarseTouch && !isEditableInput(e.target)) {
+        e.preventDefault();
+      }
+    });
 
-    // ドラッグ＆ドロップ（ドロップカード & ステージ全体）
+    // ドラッグ＆ドロップ（ステージ全体 & ヘッダーファイルチップ）
     const setupDropTarget = (target) => {
+      if (!target) return;
       let depth = 0;
       target.addEventListener('dragenter', (e) => {
         e.preventDefault();
@@ -1624,8 +1681,8 @@
         if (file) handleFile(file);
       });
     };
-    setupDropTarget(el.fileDropzone);
     setupDropTarget(el.stageViewport);
+    setupDropTarget(el.topbarFileChip);
 
     // クリップボード貼付（Ctrl+V）
     window.addEventListener('paste', (e) => {
@@ -1967,13 +2024,13 @@
       state.outputNameEdited = el.inputOutputName.value.trim().length > 0;
     });
 
-    if (el.btnAdvancedToggle && el.advancedBody) {
-      el.btnAdvancedToggle.addEventListener('click', () => {
-        const willOpen = el.advancedBody.classList.contains('is-hidden');
-        el.advancedBody.classList.toggle('is-hidden', !willOpen);
-        el.btnAdvancedToggle.setAttribute('aria-expanded', String(willOpen));
+    if (el.btnDetailToggle && el.detailBody) {
+      el.btnDetailToggle.addEventListener('click', () => {
+        const willOpen = el.detailBody.classList.contains('is-hidden');
+        el.detailBody.classList.toggle('is-hidden', !willOpen);
+        el.btnDetailToggle.setAttribute('aria-expanded', String(willOpen));
         if (willOpen && el.inspectorScroll) {
-          void el.advancedBody.offsetHeight;
+          void el.detailBody.offsetHeight;
           const scrollToBottom = () => {
             el.inspectorScroll.scrollTop = el.inspectorScroll.scrollHeight;
           };
@@ -2092,11 +2149,15 @@
       applyCanvasTransform();
     });
 
-    // ダブルクリックで全体表示 ↔ 100% 切替
+    // スクロール／パンで中央から移動したら「画面に合わせる」を表示
+    el.canvasStage.addEventListener('scroll', updateFitButtonVisibility, { passive: true });
+
+    // ダブルクリックで画面に合わせる ↔ 100%（または200%）切替
     el.canvasStage.addEventListener('dblclick', (e) => {
       if (!state.lastMeta) return;
-      if (state.zoomMode === 'fit') {
-        setManualZoom(1, e.clientX, e.clientY);
+      if (state.zoomMode === 'fit' && isViewNearCenter()) {
+        const fitScale = computeFitScale();
+        setManualZoom(fitScale < 0.95 ? 1 : 2, e.clientX, e.clientY);
       } else {
         resetViewToFit();
         applyCanvasTransform();
@@ -2331,14 +2392,16 @@
       if (isMobileLayout()) {
         syncMobileViewport();
       } else {
+        const wasCentered = isViewNearCenter();
         clearMobileViewportVars();
         syncMobileStageHeight();
         if (!state.lastMeta) return;
-        if (state.zoomMode === 'fit' || state.zoomScale <= computeFitScale() + 0.001) {
-          resetViewToFit();
+        if (state.zoomMode === 'fit') {
+          if (wasCentered) state.needsRecenter = true;
           applyCanvasTransform();
         } else {
-          updatePannableState();
+          state.zoomScale = Math.max(computeFitScale() * 0.5, state.zoomScale);
+          applyCanvasTransform();
         }
       }
     });
