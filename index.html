@@ -2,14 +2,21 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>格子引きツール</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content">
+  <title>GridRuler</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2318181b'/%3E%3Crect x='6' y='6' width='20' height='20' rx='2.5' fill='none' stroke='%23ffffff' stroke-width='2'/%3E%3Cline x1='12.67' y1='6' x2='12.67' y2='26' stroke='%23ffffff' stroke-width='1.6'/%3E%3Cline x1='19.33' y1='6' x2='19.33' y2='26' stroke='%23ffffff' stroke-width='1.6'/%3E%3Cline x1='6' y1='12.67' x2='26' y2='12.67' stroke='%23ffffff' stroke-width='1.6'/%3E%3Cline x1='6' y1='19.33' x2='26' y2='19.33' stroke='%23ffffff' stroke-width='1.6'/%3E%3C/svg%3E">
-  <meta name="description" content="画像やPDFに左上基準の正方形格子・余白番号・下部テキストを重ねてPNG出力できるブラウザ完結のWebツール。">
+  <meta name="description" content="画像やPDFに左上基準の正方形格子・余白番号・下部テキストを重ねてPNG出力できる、ブラウザ完結の格子引きツール。データは外部に送信されません。">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="GridRuler">
+  <meta property="og:title" content="GridRuler / 格子引き">
+  <meta property="og:description" content="画像やPDFに正方形の格子線と番号を重ねてPNG出力できる無料Webツール。すべてブラウザ内で処理され、データは外部に送信されません。">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="GridRuler / 格子引き">
+  <meta name="twitter:description" content="画像やPDFに正方形の格子線と番号を重ねてPNG出力できる無料Webツール。データは外部に送信されません。">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=11">
   <script>
     (function () {
       try {
@@ -21,13 +28,13 @@
     })();
   </script>
   <script defer src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
-  <script defer src="grid-engine.js"></script>
-  <script defer src="app.js"></script>
+  <script defer src="grid-engine.js?v=11"></script>
+  <script defer src="app.js?v=12"></script>
 </head>
 <body>
   <div class="app-shell">
     <!-- ヘッダー -->
-    <header class="topbar">
+    <header id="topbar" class="topbar">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true">
           <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
@@ -38,7 +45,7 @@
             <line x1="2" y1="11.33" x2="16" y2="11.33" stroke="currentColor" stroke-width="1.25"/>
           </svg>
         </span>
-        <h1 class="brand-title">格子引きツール</h1>
+        <h1 class="brand-title">GridRuler<span class="brand-sub"><span class="brand-slash">/</span>格子引き</span></h1>
         <span class="brand-badge">
           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
@@ -46,6 +53,11 @@
           </svg>
           データは外部に送信されません
         </span>
+      </div>
+      <div id="topbar-pdf-nav" class="topbar-pdf-nav is-hidden" role="group" aria-label="PDFページ切替">
+        <button type="button" id="stage-pdf-prev" class="topbar-pdf-btn" aria-label="前のページ">‹</button>
+        <span id="stage-pdf-label" class="topbar-pdf-label">1 / 1</span>
+        <button type="button" id="stage-pdf-next" class="topbar-pdf-btn" aria-label="次のページ">›</button>
       </div>
       <div class="topbar-actions">
         <button type="button" id="btn-theme" class="btn-theme" title="ダークモード／ライトモードを切替" aria-label="テーマを切替">
@@ -75,8 +87,8 @@
           <!-- 1. ファイル -->
           <section class="panel-section">
             <div class="section-head section-head-inline">
-              <h2 class="section-title">画像・PDF</h2>
-              <button type="button" id="btn-file-action" class="btn-inline-action">サンプル</button>
+              <h2 class="section-title">入力</h2>
+              <button type="button" id="btn-file-action" class="btn-inline-action">サンプルで試す</button>
             </div>
 
             <input
@@ -95,28 +107,10 @@
                 </svg>
               </div>
               <div class="file-card-body">
-                <div id="file-name" class="file-name">ファイルを選択またはドロップ</div>
-                <div id="file-meta" class="file-meta">JPG / PNG / SVG / PDF · Ctrl+V 貼付可</div>
+                <div id="file-name" class="file-name">ファイルを選択</div>
+                <div id="file-meta" class="file-meta">JPG / PNG / SVG / PDF</div>
               </div>
               <span class="file-card-action">変更</span>
-            </div>
-
-            <!-- PDF オプション（PDF読込時のみ表示） -->
-            <div id="pdf-controls" class="sub-panel is-hidden">
-              <div class="field-row">
-                <div class="field">
-                  <label class="field-label" for="pdf-page">ページ <span id="pdf-page-total" class="muted"></span></label>
-                  <div class="stepper">
-                    <button type="button" id="pdf-prev" class="stepper-btn" aria-label="前のページ">−</button>
-                    <input type="number" id="pdf-page" class="input input-center" value="1" min="1" step="1">
-                    <button type="button" id="pdf-next" class="stepper-btn" aria-label="次のページ">＋</button>
-                  </div>
-                </div>
-                <div class="field">
-                  <label class="field-label" for="pdf-dpi">解像度 (DPI)</label>
-                  <input type="number" id="pdf-dpi" class="input" value="200" min="36" max="600" step="10">
-                </div>
-              </div>
             </div>
           </section>
 
@@ -136,11 +130,19 @@
               <div class="field-row">
                 <div class="field">
                   <label class="field-label" for="input-cols">横</label>
-                  <input type="number" id="input-cols" class="input" value="20" min="0.1" step="any" placeholder="自動">
+                  <div class="grid-stepper">
+                    <button type="button" class="grid-stepper-btn" data-step-target="input-cols" data-step-delta="-1" aria-label="横を1減らす">‹</button>
+                    <input type="number" id="input-cols" class="input grid-stepper-input" value="20" min="0.1" step="any" inputmode="decimal" enterkeyhint="done" placeholder="自動">
+                    <button type="button" class="grid-stepper-btn" data-step-target="input-cols" data-step-delta="1" aria-label="横を1増やす">›</button>
+                  </div>
                 </div>
                 <div class="field">
                   <label class="field-label" for="input-rows">縦</label>
-                  <input type="number" id="input-rows" class="input" min="0.1" step="any" placeholder="自動">
+                  <div class="grid-stepper">
+                    <button type="button" class="grid-stepper-btn" data-step-target="input-rows" data-step-delta="-1" aria-label="縦を1減らす">‹</button>
+                    <input type="number" id="input-rows" class="input grid-stepper-input" min="0.1" step="any" inputmode="decimal" enterkeyhint="done" placeholder="自動">
+                    <button type="button" class="grid-stepper-btn" data-step-target="input-rows" data-step-delta="1" aria-label="縦を1増やす">›</button>
+                  </div>
                 </div>
               </div>
               <p id="auto-count-hint" class="calc-hint">もう一方は縦横比から自動計算されます</p>
@@ -151,15 +153,27 @@
               <div class="field-row field-row-3">
                 <div class="field">
                   <label class="field-label" for="input-step">格子の間隔</label>
-                  <input type="number" id="input-step" class="input" value="20" min="0.0001" step="any" placeholder="例: 20">
+                  <div class="grid-stepper">
+                    <button type="button" class="grid-stepper-btn" data-step-target="input-step" data-step-delta="-1" aria-label="格子の間隔を1減らす">‹</button>
+                    <input type="number" id="input-step" class="input grid-stepper-input" value="20" min="0.0001" step="any" inputmode="decimal" enterkeyhint="done" placeholder="例: 20">
+                    <button type="button" class="grid-stepper-btn" data-step-target="input-step" data-step-delta="1" aria-label="格子の間隔を1増やす">›</button>
+                  </div>
                 </div>
                 <div class="field">
                   <label class="field-label" for="input-width">画像の横幅</label>
-                  <input type="number" id="input-width" class="input" value="540" min="0.0001" step="any" placeholder="自動">
+                  <div class="grid-stepper">
+                    <button type="button" class="grid-stepper-btn" data-step-target="input-width" data-step-delta="-1" aria-label="画像の横幅を1減らす">‹</button>
+                    <input type="number" id="input-width" class="input grid-stepper-input" value="540" min="0.0001" step="any" inputmode="decimal" enterkeyhint="done" placeholder="自動">
+                    <button type="button" class="grid-stepper-btn" data-step-target="input-width" data-step-delta="1" aria-label="画像の横幅を1増やす">›</button>
+                  </div>
                 </div>
                 <div class="field">
                   <label class="field-label" for="input-height">画像の縦幅</label>
-                  <input type="number" id="input-height" class="input" min="0.0001" step="any" placeholder="自動">
+                  <div class="grid-stepper">
+                    <button type="button" class="grid-stepper-btn" data-step-target="input-height" data-step-delta="-1" aria-label="画像の縦幅を1減らす">‹</button>
+                    <input type="number" id="input-height" class="input grid-stepper-input" min="0.0001" step="any" inputmode="decimal" enterkeyhint="done" placeholder="自動">
+                    <button type="button" class="grid-stepper-btn" data-step-target="input-height" data-step-delta="1" aria-label="画像の縦幅を1増やす">›</button>
+                  </div>
                 </div>
               </div>
               <p class="calc-hint">もう一方の画像幅は縦横比から自動計算されます</p>
@@ -185,6 +199,7 @@
             <button type="button" id="btn-palette-toggle" class="btn-palette-bar" aria-expanded="false" aria-controls="rgb-palette">
               <span id="color-preview-dot" class="color-preview-dot"></span>
               <span class="palette-bar-label">カラーパレット</span>
+              <span id="color-code-display" class="palette-bar-code">#ff0000</span>
               <svg class="palette-chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <polyline points="6 9 12 15 18 9"/>
               </svg>
@@ -202,17 +217,17 @@
                   <div class="rgb-row">
                     <label class="rgb-label" for="rgb-r-range">R</label>
                     <input type="range" id="rgb-r-range" class="rgb-range" min="0" max="255" value="255">
-                    <input type="number" id="rgb-r-num" class="rgb-num" min="0" max="255" value="255" aria-label="赤 (0〜255)">
+                    <input type="number" id="rgb-r-num" class="rgb-num" min="0" max="255" value="255" inputmode="numeric" enterkeyhint="done" aria-label="赤 (0〜255)">
                   </div>
                   <div class="rgb-row">
                     <label class="rgb-label" for="rgb-g-range">G</label>
                     <input type="range" id="rgb-g-range" class="rgb-range" min="0" max="255" value="0">
-                    <input type="number" id="rgb-g-num" class="rgb-num" min="0" max="255" value="0" aria-label="緑 (0〜255)">
+                    <input type="number" id="rgb-g-num" class="rgb-num" min="0" max="255" value="0" inputmode="numeric" enterkeyhint="done" aria-label="緑 (0〜255)">
                   </div>
                   <div class="rgb-row">
                     <label class="rgb-label" for="rgb-b-range">B</label>
                     <input type="range" id="rgb-b-range" class="rgb-range" min="0" max="255" value="0">
-                    <input type="number" id="rgb-b-num" class="rgb-num" min="0" max="255" value="0" aria-label="青 (0〜255)">
+                    <input type="number" id="rgb-b-num" class="rgb-num" min="0" max="255" value="0" inputmode="numeric" enterkeyhint="done" aria-label="青 (0〜255)">
                   </div>
                 </div>
               </div>
@@ -238,33 +253,55 @@
 
           <!-- 5. 詳細設定（折りたたみ） -->
           <section class="panel-section panel-section-last">
-            <details class="advanced-details">
-              <summary class="advanced-summary">
-                <span>詳細設定</span>
-                <svg class="chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <polyline points="6 9 12 15 18 9"/>
-                </svg>
-              </summary>
+            <button
+              type="button"
+              id="btn-advanced-toggle"
+              class="advanced-toggle"
+              aria-expanded="false"
+              aria-controls="advanced-body"
+            >
+              <span>詳細設定</span>
+              <svg class="chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
 
-              <div class="advanced-body">
-                <label class="adv-grid-row" for="input-line-width">
-                  <span class="adv-label">線の太さ</span>
-                  <input type="number" id="input-line-width" class="input input-compact" min="1" step="1" placeholder="自動">
-                  <span class="adv-unit">px</span>
-                </label>
-
-                <label class="adv-grid-row" for="input-text-size">
-                  <span class="adv-label">文字サイズ</span>
-                  <input type="number" id="input-text-size" class="input input-compact" min="8" step="1" placeholder="自動">
-                  <span class="adv-unit">px</span>
-                </label>
-
-                <label class="adv-grid-row adv-grid-row-wide" for="input-output-name">
-                  <span class="adv-label">出力ファイル名</span>
-                  <input type="text" id="input-output-name" class="input input-compact" placeholder="元のファイル名_grid.png">
-                </label>
+            <div id="advanced-body" class="advanced-body is-hidden" role="region" aria-label="詳細設定">
+              <div class="adv-grid-row">
+                <label class="adv-label" for="input-line-width">線の太さ</label>
+                <div class="grid-stepper grid-stepper-compact">
+                  <button type="button" class="grid-stepper-btn" data-step-target="input-line-width" data-step-delta="-1" aria-label="線の太さを1減らす">‹</button>
+                  <input type="number" id="input-line-width" class="input grid-stepper-input" min="1" step="1" inputmode="numeric" enterkeyhint="done" placeholder="自動">
+                  <button type="button" class="grid-stepper-btn" data-step-target="input-line-width" data-step-delta="1" aria-label="線の太さを1増やす">›</button>
+                </div>
+                <span class="adv-unit">px</span>
               </div>
-            </details>
+
+              <div class="adv-grid-row">
+                <label class="adv-label" for="input-text-size">文字サイズ</label>
+                <div class="grid-stepper grid-stepper-compact">
+                  <button type="button" class="grid-stepper-btn" data-step-target="input-text-size" data-step-delta="-1" aria-label="文字サイズを1減らす">‹</button>
+                  <input type="number" id="input-text-size" class="input grid-stepper-input" min="8" step="1" inputmode="numeric" enterkeyhint="done" placeholder="自動">
+                  <button type="button" class="grid-stepper-btn" data-step-target="input-text-size" data-step-delta="1" aria-label="文字サイズを1増やす">›</button>
+                </div>
+                <span class="adv-unit">px</span>
+              </div>
+
+              <div id="pdf-dpi-row" class="adv-grid-row is-hidden">
+                <label class="adv-label" for="pdf-dpi">PDF解像度</label>
+                <div class="grid-stepper grid-stepper-compact">
+                  <button type="button" class="grid-stepper-btn" data-step-target="pdf-dpi" data-step-delta="-1" aria-label="PDF解像度を1減らす">‹</button>
+                  <input type="number" id="pdf-dpi" class="input grid-stepper-input" value="200" min="36" max="600" step="1" inputmode="numeric" enterkeyhint="done">
+                  <button type="button" class="grid-stepper-btn" data-step-target="pdf-dpi" data-step-delta="1" aria-label="PDF解像度を1増やす">›</button>
+                </div>
+                <span class="adv-unit">dpi</span>
+              </div>
+
+              <label class="adv-grid-row adv-grid-row-wide" for="input-output-name">
+                <span class="adv-label">出力ファイル名</span>
+                <input type="text" id="input-output-name" class="input input-compact" enterkeyhint="done" placeholder="元のファイル名_grid.png">
+              </label>
+            </div>
           </section>
 
           <!-- エラー・警告メッセージ -->
@@ -274,6 +311,13 @@
 
         <!-- 固定フッター：出力アクション -->
         <div class="inspector-footer">
+          <button type="button" id="btn-copy" class="btn-secondary btn-icon-text" disabled title="完成したPNG画像をクリップボードにコピー">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="9" y="9" width="13" height="13" rx="2"/>
+              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+            </svg>
+            PNGをコピー
+          </button>
           <button type="button" id="btn-download" class="btn-primary" disabled>
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
@@ -281,13 +325,6 @@
               <line x1="12" y1="15" x2="12" y2="3"/>
             </svg>
             PNGを保存
-          </button>
-          <button type="button" id="btn-copy" class="btn-secondary btn-icon-text" disabled title="完成したPNG画像をクリップボードにコピー">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="9" y="9" width="13" height="13" rx="2"/>
-              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
-            </svg>
-            PNGをコピー
           </button>
         </div>
       </aside>
@@ -307,11 +344,7 @@
               </button>
             </div>
 
-            <div id="stage-pdf-nav" class="stage-pdf-nav is-hidden" role="group" aria-label="PDFページ切替">
-              <button type="button" id="stage-pdf-prev" class="stage-pdf-btn" aria-label="前のページ">‹</button>
-              <span id="stage-pdf-label" class="stage-pdf-label">1 / 1</span>
-              <button type="button" id="stage-pdf-next" class="stage-pdf-btn" aria-label="次のページ">›</button>
-            </div>
+            <button type="button" id="btn-kb-done" class="stage-kb-done" aria-label="入力を完了してキーボードを閉じる">完了</button>
           </div>
 
           <!-- 初期エンプティ状態 -->
@@ -325,11 +358,11 @@
                 <line x1="3" y1="15" x2="21" y2="15"/>
               </svg>
             </div>
-            <p class="empty-title">画像またはPDFをここにドロップ</p>
-            <p class="empty-desc">JPG / PNG / SVG / PDF に対応。画像はサーバーに送信されず、ブラウザ内だけで処理されます。</p>
+            <p class="empty-title">ファイルをドロップ</p>
+            <p class="empty-desc">JPG / PNG / SVG / PDF</p>
             <div class="empty-actions">
               <button type="button" id="btn-empty-open" class="btn-primary btn-sm-pad">ファイルを選択</button>
-              <button type="button" id="btn-empty-sample" class="btn-secondary btn-sm-pad">サンプル画像で試す</button>
+              <button type="button" id="btn-empty-sample" class="btn-secondary btn-sm-pad">サンプルで試す</button>
             </div>
           </div>
 

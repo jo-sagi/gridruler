@@ -251,7 +251,8 @@
     numSize = Math.max(8, Math.round(numSize));
     const pad = Math.round(numSize * 2.6);
 
-    const autoLineWidth = Math.max(1, Math.round(Math.max(w, h) / 1700.0));
+    const rawAutoLineWidth = Math.max(1, Math.round(Math.max(w, h) / 1700.0));
+    const autoLineWidth = Math.max(1, Math.min(rawAutoLineWidth, Math.floor(stepPx * 0.25)));
     let lineWidth = autoLineWidth;
     if (opts.lineWidth !== null && opts.lineWidth !== undefined && String(opts.lineWidth).trim() !== '') {
       const lw = Number(opts.lineWidth);
@@ -366,13 +367,14 @@
     const rawText = opts.text != null ? String(opts.text) : '';
     const normalizedText = rawText.replace(/\r\n/g, '\n');
     const hasText = normalizedText.length > 0 && normalizedText.trim().length > 0;
+    const autoTextSize = Math.max(16, Math.round(canvasW / 45.0));
 
     let textTopGap = 0;
     let textInkAscent = 0;
 
     if (hasText) {
       textLines = normalizedText.split('\n');
-      let initialTextSize = Math.max(16, Math.round(canvasW / 45.0));
+      let initialTextSize = autoTextSize;
       if (opts.textSize !== null && opts.textSize !== undefined && String(opts.textSize).trim() !== '') {
         const ts = Number(opts.textSize);
         if (!Number.isFinite(ts) || ts < 8) {
@@ -498,6 +500,7 @@
       ...layout,
       canvasWidth: canvasW,
       canvasHeight: canvasH,
+      autoTextSize,
       fittedTextSize,
       extraBottom,
       warning,

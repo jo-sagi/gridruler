@@ -18,6 +18,7 @@
   --text-secondary: #52525b;
   --text-muted: #8a8f98;
   --placeholder: #a1a1aa;
+  --code-gray: #4b5563;
 
   --accent: #18181b;
   --accent-hover: #27272a;
@@ -71,6 +72,7 @@
   --text-secondary: #a1a1aa;
   --text-muted: #787882;
   --placeholder: #63636d;
+  --code-gray: #9ca3af;
 
   --accent: #f4f4f5;
   --accent-hover: #e4e4e7;
@@ -169,6 +171,7 @@ button:disabled {
 
 /* トップバー */
 .topbar {
+  position: relative;
   height: var(--topbar-h);
   flex-shrink: 0;
   display: flex;
@@ -178,6 +181,52 @@ button:disabled {
   background: var(--bg-surface);
   border-bottom: 1px solid var(--border);
   z-index: 20;
+}
+
+.topbar-pdf-nav {
+  position: absolute;
+  left: calc(50% + var(--inspector-w) / 2);
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 36px;
+  padding: 2px 4px;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+}
+
+.topbar-pdf-btn {
+  width: 28px;
+  height: 30px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 16px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.topbar-pdf-btn:hover:not(:disabled) {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+.topbar-pdf-label {
+  min-width: 48px;
+  padding: 0 6px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
 }
 
 .brand {
@@ -199,9 +248,23 @@ button:disabled {
 
 .brand-title {
   margin: 0;
-  font-size: 14px;
+  display: inline-flex;
+  align-items: baseline;
+  font-size: 14.5px;
   font-weight: 600;
   letter-spacing: -0.01em;
+}
+
+.brand-sub {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.brand-slash {
+  margin: 0 5px;
+  color: var(--text-muted);
+  font-weight: 400;
 }
 
 .brand-badge {
@@ -409,6 +472,10 @@ button:disabled {
   font-variant-numeric: tabular-nums;
 }
 
+.file-meta-fmt {
+  margin-right: 8px;
+}
+
 .file-card-action {
   display: none;
   font-size: 11.5px;
@@ -449,11 +516,7 @@ button:disabled {
 
 .field-row-3 {
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.field-row-3 .input {
-  padding: 0 8px;
+  gap: 6px;
 }
 
 .field-row > .field + .field {
@@ -526,49 +589,103 @@ button:disabled {
   color: var(--placeholder);
 }
 
-/* ステッパー（PDFページ） */
-.stepper {
+/* 格子の大きさ 左右 ‹ › ステッパー（上下スピナー廃止） */
+.grid-stepper {
   display: flex;
   align-items: stretch;
+  height: 34px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  overflow: hidden;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
 }
 
-.stepper .input {
+.grid-stepper:hover {
+  border-color: var(--border-strong);
+}
+
+.grid-stepper:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+.grid-stepper-btn {
+  width: 26px;
+  flex-shrink: 0;
+  border: none;
+  padding: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 16px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+  touch-action: manipulation;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.grid-stepper-btn:hover:not(:disabled) {
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+}
+
+.grid-stepper-btn:active:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.grid-stepper-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: none;
   border-radius: 0;
-  border-left: none;
-  border-right: none;
+  background: transparent;
+  padding: 0 4px;
+  text-align: center;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
   -moz-appearance: textfield;
+  appearance: textfield;
 }
 
-.stepper .input::-webkit-inner-spin-button,
-.stepper .input::-webkit-outer-spin-button {
+.grid-stepper-input::-webkit-inner-spin-button,
+.grid-stepper-input::-webkit-outer-spin-button {
   -webkit-appearance: none;
   margin: 0;
 }
 
-.stepper-btn {
-  width: 30px;
-  flex-shrink: 0;
-  border: 1px solid var(--border);
-  background: var(--bg-surface);
-  color: var(--text-secondary);
-  font-size: 13px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  transition: background-color 120ms ease, color 120ms ease;
+.grid-stepper-input:hover,
+.grid-stepper-input:focus {
+  border-color: transparent;
+  box-shadow: none;
+  outline: none;
 }
 
-.stepper-btn:first-child {
-  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+.field-row-3 .grid-stepper-btn {
+  width: 20px;
+  font-size: 15px;
 }
 
-.stepper-btn:last-child {
-  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+.field-row-3 .grid-stepper-input {
+  padding: 0 1px;
+  font-size: 12px;
 }
 
-.stepper-btn:hover:not(:disabled) {
-  background: var(--bg-subtle);
-  color: var(--text-primary);
+.grid-stepper-compact {
+  height: 28px;
+}
+
+.grid-stepper-compact .grid-stepper-btn {
+  width: 24px;
+  font-size: 15px;
+}
+
+.grid-stepper-compact .grid-stepper-input {
+  padding: 0 4px;
+  font-size: 12px;
 }
 
 /* セグメントコントロール */
@@ -665,6 +782,15 @@ button:disabled {
 .palette-bar-label {
   flex: 1;
   text-align: left;
+}
+
+.palette-bar-code {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--code-gray);
+  letter-spacing: 0.01em;
+  flex-shrink: 0;
 }
 
 .btn-palette-bar .palette-chevron {
@@ -877,15 +1003,13 @@ button:disabled {
 }
 
 /* 詳細設定（折りたたみ） */
-.advanced-details {
-  border: none;
-}
-
-.advanced-summary {
-  list-style: none;
+.advanced-toggle {
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  border: none;
+  background: transparent;
   font-size: 12px;
   font-weight: 600;
   color: var(--text-secondary);
@@ -895,20 +1019,16 @@ button:disabled {
   transition: color 120ms ease;
 }
 
-.advanced-summary::-webkit-details-marker {
-  display: none;
-}
-
-.advanced-summary:hover {
+.advanced-toggle:hover {
   color: var(--text-primary);
 }
 
-.advanced-summary .chevron {
+.advanced-toggle .chevron {
   transition: transform 160ms ease;
   color: var(--text-muted);
 }
 
-.advanced-details[open] .advanced-summary .chevron {
+.advanced-toggle[aria-expanded="true"] .chevron {
   transform: rotate(180deg);
 }
 
@@ -925,7 +1045,7 @@ button:disabled {
 
 .adv-grid-row {
   display: grid;
-  grid-template-columns: 84px 1fr 18px;
+  grid-template-columns: 84px 1fr 22px;
   align-items: center;
   gap: 8px;
 }
@@ -1160,52 +1280,22 @@ button:disabled {
   color: var(--accent-fg);
 }
 
-.stage-pdf-nav {
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  height: 28px;
-  padding: 2px 4px;
-  border-radius: 999px;
-  background: var(--float-bg);
-  backdrop-filter: blur(8px);
-  border: 1px solid var(--border);
-  box-shadow: var(--shadow-float);
-  pointer-events: auto;
-}
-
-.stage-pdf-btn {
-  width: 24px;
-  height: 22px;
-  padding: 0;
-  border: none;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 14px;
-  line-height: 1;
-  display: inline-flex;
+.stage-kb-done {
+  display: none;
   align-items: center;
   justify-content: center;
-  transition: background-color 120ms ease, color 120ms ease;
-}
-
-.stage-pdf-btn:hover:not(:disabled) {
-  background: var(--bg-subtle);
-  color: var(--text-primary);
-}
-
-.stage-pdf-label {
-  min-width: 44px;
-  padding: 0 4px;
-  text-align: center;
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--text-primary);
-  font-variant-numeric: tabular-nums;
+  height: 24px;
+  padding: 0 11px;
+  border: none;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  box-shadow: var(--shadow-float);
+  pointer-events: auto;
+  flex-shrink: 0;
 }
 
 .stage-viewport.is-dragover::after {
@@ -1269,11 +1359,12 @@ button:disabled {
   flex-wrap: wrap;
 }
 
-/* キャンバス配置（上下左右スクロール対応） */
+/* キャンバス配置（上下左右スクロール＋スマホ2本指ピンチ対応） */
 .canvas-stage {
   position: absolute;
   inset: 0;
   overflow: auto;
+  touch-action: pan-x pan-y;
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar-thumb) transparent;
 }
@@ -1457,9 +1548,20 @@ button:disabled {
    ========================================================================== */
 
 @media (max-width: 860px) {
+  html,
+  body {
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
   .app-shell {
+    position: fixed;
+    top: var(--vv-top, 0px);
+    left: 0;
+    right: 0;
     height: 100vh;
     height: 100dvh;
+    height: var(--vv-height, 100dvh);
     overflow: hidden;
   }
 
@@ -1487,11 +1589,44 @@ button:disabled {
     white-space: nowrap;
   }
 
+  .brand-sub {
+    font-size: 11px;
+  }
+
+  .brand-slash {
+    margin: 0 3px;
+  }
+
   .brand-badge {
     font-size: 10px;
     padding: 2px 6px;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  .topbar.has-pdf-nav .brand-badge {
+    display: none;
+  }
+
+  .topbar-pdf-nav {
+    position: static;
+    transform: none;
+    margin-left: auto;
+    height: 32px;
+    padding: 2px 3px;
+    flex-shrink: 0;
+  }
+
+  .topbar-pdf-btn {
+    width: 26px;
+    height: 26px;
+    font-size: 15px;
+  }
+
+  .topbar-pdf-label {
+    min-width: 42px;
+    padding: 0 4px;
+    font-size: 11.5px;
   }
 
   .btn-theme {
@@ -1526,6 +1661,10 @@ button:disabled {
     top: 8px;
     left: 10px;
     right: 10px;
+  }
+
+  .canvas-stage {
+    overscroll-behavior: contain;
   }
 
   .canvas-scroll-inner {
@@ -1567,11 +1706,6 @@ button:disabled {
     padding: 6px 13px;
   }
 
-  .stage-pdf-nav {
-    position: static;
-    transform: none;
-  }
-
   .inspector {
     flex: 1;
     min-height: 0;
@@ -1586,10 +1720,129 @@ button:disabled {
     min-height: 0;
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    padding-bottom: 24px;
   }
 
   .inspector-footer {
     flex-shrink: 0;
     position: static;
+    padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+
+  /* iOS Safari の入力フォーカス時自動ズームを防止（16px以上） */
+  .input {
+    height: 36px;
+    font-size: 16px;
+  }
+
+  .grid-stepper {
+    height: 36px;
+  }
+
+  .grid-stepper-btn {
+    width: 30px;
+    font-size: 17px;
+  }
+
+  .grid-stepper-input {
+    height: 100%;
+    padding: 0 4px;
+    font-size: 16px;
+  }
+
+  .field-row-3 .grid-stepper-btn {
+    width: 22px;
+    font-size: 16px;
+  }
+
+  .field-row-3 .grid-stepper-input {
+    padding: 0 1px;
+    font-size: 16px;
+  }
+
+  .grid-stepper-compact {
+    height: 32px;
+  }
+
+  .grid-stepper-compact .grid-stepper-btn {
+    width: 28px;
+    font-size: 16px;
+  }
+
+  .grid-stepper-compact .grid-stepper-input {
+    padding: 0 4px;
+    font-size: 16px;
+  }
+
+  .textarea {
+    font-size: 16px;
+    line-height: 1.4;
+    padding: 8px 10px;
+  }
+
+  .input-compact {
+    height: 32px;
+    font-size: 16px;
+  }
+
+  .rgb-row {
+    grid-template-columns: 12px 1fr 48px;
+  }
+
+  .rgb-num {
+    height: 26px;
+    padding: 0 2px;
+    font-size: 16px;
+  }
+
+  /* ソフトキーボード表示中：プレビューと入力欄を同時に見やすく保つ省スペース構成 */
+  :root.is-kb-open .topbar,
+  :root.is-kb-open .inspector-footer {
+    display: none;
+  }
+
+  :root.is-kb-open .stage-top-bar {
+    top: 6px;
+    left: 8px;
+    right: 8px;
+  }
+
+  :root.is-kb-open .stage-label,
+  :root.is-kb-open .stage-pill-btn {
+    height: 22px;
+    padding: 0 8px;
+    font-size: 10.5px;
+  }
+
+  :root.is-kb-open .stage-kb-done {
+    display: inline-flex;
+  }
+
+  :root.is-kb-open .canvas-scroll-inner {
+    padding: 32px 10px 8px;
+  }
+
+  :root.is-kb-open .empty-state {
+    padding: 34px 12px 8px;
+  }
+
+  :root.is-kb-open .empty-desc {
+    display: none;
+  }
+
+  :root.is-kb-open .zoom-toolbar {
+    bottom: 6px;
+    right: 8px;
+  }
+
+  :root.is-kb-open .toast {
+    bottom: 6px;
+  }
+}
+
+@media (max-width: 355px) {
+  .brand-sub {
+    display: none;
   }
 }

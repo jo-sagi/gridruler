@@ -31,6 +31,7 @@
     sourceType: null,     // 'image' | 'pdf' | 'sample'
     fileName: '',
     fileStem: '',
+    fileFormat: '',
     imageSource: null,    // HTMLCanvasElement | ImageBitmap | HTMLImageElement
     imageWidth: 0,
     imageHeight: 0,
@@ -75,15 +76,12 @@
     fileMeta: document.getElementById('file-meta'),
     btnFileAction: document.getElementById('btn-file-action'),
 
+    topbar: document.getElementById('topbar'),
     btnTheme: document.getElementById('btn-theme'),
     btnEmptyOpen: document.getElementById('btn-empty-open'),
     btnEmptySample: document.getElementById('btn-empty-sample'),
 
-    pdfControls: document.getElementById('pdf-controls'),
-    pdfPage: document.getElementById('pdf-page'),
-    pdfPageTotal: document.getElementById('pdf-page-total'),
-    pdfPrev: document.getElementById('pdf-prev'),
-    pdfNext: document.getElementById('pdf-next'),
+    pdfDpiRow: document.getElementById('pdf-dpi-row'),
     pdfDpi: document.getElementById('pdf-dpi'),
 
     modeBtns: Array.from(document.querySelectorAll('[data-mode]')),
@@ -100,6 +98,7 @@
 
     btnPaletteToggle: document.getElementById('btn-palette-toggle'),
     colorPreviewDot: document.getElementById('color-preview-dot'),
+    colorCodeDisplay: document.getElementById('color-code-display'),
     rgbPalette: document.getElementById('rgb-palette'),
     paletteSv: document.getElementById('palette-sv'),
     paletteSvThumb: document.getElementById('palette-sv-thumb'),
@@ -115,10 +114,12 @@
 
     btnInsertSampleText: document.getElementById('btn-insert-sample-text'),
     inputText: document.getElementById('input-text'),
+    inspectorScroll: document.querySelector('.inspector-scroll'),
     inputLineWidth: document.getElementById('input-line-width'),
     inputTextSize: document.getElementById('input-text-size'),
     inputOutputName: document.getElementById('input-output-name'),
-    advancedDetails: document.querySelector('.advanced-details'),
+    btnAdvancedToggle: document.getElementById('btn-advanced-toggle'),
+    advancedBody: document.getElementById('advanced-body'),
 
     errorBanner: document.getElementById('error-banner'),
     warningBanner: document.getElementById('warning-banner'),
@@ -135,7 +136,8 @@
     compareCanvas: document.getElementById('compare-canvas'),
 
     btnCompare: document.getElementById('btn-compare'),
-    stagePdfNav: document.getElementById('stage-pdf-nav'),
+    btnKbDone: document.getElementById('btn-kb-done'),
+    stagePdfNav: document.getElementById('topbar-pdf-nav'),
     stagePdfPrev: document.getElementById('stage-pdf-prev'),
     stagePdfLabel: document.getElementById('stage-pdf-label'),
     stagePdfNext: document.getElementById('stage-pdf-next'),
@@ -148,6 +150,15 @@
 
   let settings = loadSettings();
   let toastTimer = null;
+
+  const mobileViewport = {
+    restHeight: 0,
+    lastWidth: 0,
+    kbOpen: false,
+    lastVvHeight: 0,
+    blurTimer: null,
+    focusTimers: [],
+  };
 
   /* ========================================================================
      テーマ（ライト／ダークモード）
@@ -190,7 +201,7 @@
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return { ...DEFAULT_SETTINGS };
       const parsed = JSON.parse(raw);
-      const merged = { ...DEFAULT_SETTINGS, ...parsed, text: '' };
+      const merged = { ...DEFAULT_SETTINGS, ...parsed, text: '', lineWidth: '', textSize: '' };
       if (typeof merged.color === 'string' && merged.color.trim().toLowerCase() === 'red') {
         merged.color = '#ff0000';
       }
@@ -202,7 +213,7 @@
 
   function saveSettings() {
     try {
-      const toSave = { ...settings, text: '' };
+      const toSave = { ...settings, text: '', lineWidth: '', textSize: '' };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(toSave));
     } catch (_) {
       // プライベートブラウザ等で書き込めなくても無視
@@ -449,6 +460,7 @@
 
     settings.color = hex;
     el.colorPreviewDot.style.background = hex;
+    if (el.colorCodeDisplay) el.colorCodeDisplay.textContent = hex;
     syncPaletteUi(cr, cg, cb, preserveHue);
     el.swatchBtns.forEach((btn) => {
       try {
@@ -466,6 +478,7 @@
     try {
       const parsed = GridEngine.parseColor(colorValue);
       el.colorPreviewDot.style.background = parsed.hex;
+      if (el.colorCodeDisplay) el.colorCodeDisplay.textContent = parsed.hex;
       syncPaletteUi(parsed.r, parsed.g, parsed.b, false);
       el.swatchBtns.forEach((btn) => {
         try {
@@ -526,6 +539,43 @@
     return name.replace(/\.[^.]+$/, '') || 'image';
   }
 
+  function detectFileFormat(file, forceHeic) {
+    const name = (file && file.name) || '';
+    const extMatch = name.match(/\.([a-z0-9]+)$/i);
+    if (extMatch) {
+      const ext = extMatch[1].toLowerCase();
+      const extMap = {
+        jpg: 'JPG',
+        jpeg: 'JPG',
+        png: 'PNG',
+        webp: 'WebP',
+        svg: 'SVG',
+        pdf: 'PDF',
+        heic: 'HEIC',
+        heif: 'HEIF',
+        gif: 'GIF',
+        bmp: 'BMP',
+        avif: 'AVIF',
+        tif: 'TIFF',
+        tiff: 'TIFF',
+      };
+      return extMap[ext] || ext.toUpperCase();
+    }
+    const type = ((file && file.type) || '').toLowerCase();
+    if (type === 'application/pdf') return 'PDF';
+    if (type === 'image/jpeg') return 'JPG';
+    if (type === 'image/png') return 'PNG';
+    if (type === 'image/webp') return 'WebP';
+    if (type === 'image/svg+xml') return 'SVG';
+    if (type.includes('heic')) return 'HEIC';
+    if (type.includes('heif')) return 'HEIF';
+    if (type === 'image/gif') return 'GIF';
+    if (type === 'image/bmp') return 'BMP';
+    if (type === 'image/avif') return 'AVIF';
+    if (forceHeic) return 'HEIC';
+    return '';
+  }
+
   function defaultOutputName() {
     if (!state.fileStem) return 'grid.png';
     if (state.sourceType === 'pdf' && state.pdfNumPages > 1) {
@@ -537,40 +587,47 @@
   function updateFileCardUi() {
     if (!state.sourceType) {
       el.fileDropzone.classList.remove('has-file');
-      el.fileName.textContent = 'ファイルを選択またはドロップ';
-      el.fileMeta.textContent = 'JPG / PNG / SVG / PDF · Ctrl+V 貼付可';
-      el.btnFileAction.textContent = 'サンプル';
-      el.pdfControls.classList.add('is-hidden');
+      el.fileName.textContent = 'ファイルを選択';
+      el.fileMeta.textContent = 'JPG / PNG / SVG / PDF';
+      el.btnFileAction.textContent = 'サンプルで試す';
+      el.pdfDpiRow.classList.add('is-hidden');
       el.btnCompare.classList.add('is-hidden');
       el.stagePdfNav.classList.add('is-hidden');
+      if (el.topbar) el.topbar.classList.remove('has-pdf-nav');
       return;
     }
 
     el.fileDropzone.classList.add('has-file');
     el.fileName.textContent = state.fileName;
+    const dimText = `${state.imageWidth} × ${state.imageHeight} px`;
+    el.fileMeta.textContent = '';
+    if (state.fileFormat) {
+      const fmtSpan = document.createElement('span');
+      fmtSpan.className = 'file-meta-fmt';
+      fmtSpan.textContent = state.fileFormat;
+      const dimSpan = document.createElement('span');
+      dimSpan.textContent = dimText;
+      el.fileMeta.append(fmtSpan, ' ', dimSpan);
+    } else {
+      el.fileMeta.textContent = dimText;
+    }
     el.btnFileAction.textContent = 'クリア';
     el.btnCompare.classList.remove('is-hidden');
 
     if (state.sourceType === 'pdf') {
-      el.fileMeta.textContent = `PDF（全${state.pdfNumPages}ページ） · ${state.imageWidth} × ${state.imageHeight} px`;
-      el.pdfControls.classList.remove('is-hidden');
-      el.pdfPageTotal.textContent = `/ ${state.pdfNumPages}`;
-      el.pdfPage.max = String(state.pdfNumPages);
-      el.pdfPage.value = String(state.pdfPage);
-      el.pdfPrev.disabled = state.pdfPage <= 1;
-      el.pdfNext.disabled = state.pdfPage >= state.pdfNumPages;
-
+      el.pdfDpiRow.classList.remove('is-hidden');
       const showStageNav = state.pdfNumPages > 1;
       el.stagePdfNav.classList.toggle('is-hidden', !showStageNav);
+      if (el.topbar) el.topbar.classList.toggle('has-pdf-nav', showStageNav);
       if (showStageNav) {
         el.stagePdfLabel.textContent = `${state.pdfPage} / ${state.pdfNumPages}`;
         el.stagePdfPrev.disabled = state.pdfPage <= 1;
         el.stagePdfNext.disabled = state.pdfPage >= state.pdfNumPages;
       }
     } else {
-      el.fileMeta.textContent = `${state.imageWidth} × ${state.imageHeight} px`;
-      el.pdfControls.classList.add('is-hidden');
+      el.pdfDpiRow.classList.add('is-hidden');
       el.stagePdfNav.classList.add('is-hidden');
+      if (el.topbar) el.topbar.classList.remove('has-pdf-nav');
     }
 
     if (!state.outputNameEdited) {
@@ -706,14 +763,23 @@
     return Array.isArray(converted) ? converted[0] : converted;
   }
 
+  function resetPerImageManualOverrides() {
+    settings.lineWidth = '';
+    settings.textSize = '';
+    el.inputLineWidth.value = '';
+    el.inputTextSize.value = '';
+  }
+
   function clearLoadedFile() {
     clearTimeout(state.renderTimer);
     state.renderSeq += 1;
     releaseCurrentSource();
+    resetPerImageManualOverrides();
 
     state.sourceType = null;
     state.fileName = '';
     state.fileStem = '';
+    state.fileFormat = '';
     state.imageWidth = 0;
     state.imageHeight = 0;
     state.pdfNumPages = 0;
@@ -730,6 +796,7 @@
 
     el.inputOutputName.value = '';
     el.inputLineWidth.placeholder = '自動';
+    el.inputTextSize.placeholder = '自動';
 
     setError(null);
     setWarning(null);
@@ -794,23 +861,27 @@
     try {
       const isSvg = file.type === 'image/svg+xml' || /\.svg$/i.test(file.name || '');
       let decoded = null;
+      let detectedHeic = looksLikeHeicNameOrType(file);
 
       // まずブラウザ標準でデコードを試す（Safari等ではHEICもそのまま高速に開ける）
       try {
         decoded = await decodeImageBlob(file, isSvg);
       } catch (nativeErr) {
-        const isHeic = looksLikeHeicNameOrType(file) || (await hasHeicMagicBytes(file));
+        const isHeic = detectedHeic || (await hasHeicMagicBytes(file));
         if (!isHeic) {
           throw nativeErr;
         }
+        detectedHeic = true;
         const pngBlob = await convertHeicBlob(file);
         decoded = await decodeImageBlob(pngBlob, false);
       }
 
       releaseCurrentSource();
+      resetPerImageManualOverrides();
       state.sourceType = 'image';
       state.fileName = file.name || 'pasted-image.png';
       state.fileStem = stripExtension(state.fileName);
+      state.fileFormat = detectFileFormat(file, detectedHeic) || 'PNG';
       state.imageSource = decoded.source;
       state.imageWidth = decoded.w;
       state.imageHeight = decoded.h;
@@ -865,9 +936,11 @@
       const pdfDoc = await loadingTask.promise;
 
       releaseCurrentSource();
+      resetPerImageManualOverrides();
       state.sourceType = 'pdf';
       state.fileName = file.name || 'document.pdf';
       state.fileStem = stripExtension(state.fileName);
+      state.fileFormat = 'PDF';
       state.pdfDoc = pdfDoc;
       state.pdfId += 1;
       state.pdfNumPages = pdfDoc.numPages;
@@ -1023,9 +1096,11 @@
     });
 
     releaseCurrentSource();
+    resetPerImageManualOverrides();
     state.sourceType = 'sample';
     state.fileName = 'sample.png';
     state.fileStem = 'sample';
+    state.fileFormat = 'PNG';
     state.imageSource = c;
     state.imageWidth = w;
     state.imageHeight = h;
@@ -1141,21 +1216,192 @@
   }
 
   function updateStatusAndHints(meta) {
-    // 詳細設定の線幅プレースホルダーに自動値を表示
+    // 詳細設定の線幅・文字サイズプレースホルダーに自動決定値を表示
     el.inputLineWidth.placeholder = `自動 (${meta.autoLineWidth})`;
+    const isManualTextSize = String(settings.textSize || '').trim() !== '';
+    const autoText =
+      !isManualTextSize && meta.fittedTextSize != null ? meta.fittedTextSize : meta.autoTextSize;
+    el.inputTextSize.placeholder = `自動 (${autoText})`;
   }
 
   /* ========================================================================
-     ズーム・スクロール・パン操作
+     スマホ向けビューポート・キーボード追従 & ズーム・スクロール・パン操作
      ======================================================================== */
 
+  function isMobileLayout() {
+    return window.innerWidth <= 860;
+  }
+
+  function isEditableInput(node) {
+    if (!node || node.nodeType !== 1) return false;
+    if (node.tagName === 'TEXTAREA') return !node.disabled && !node.readOnly;
+    if (node.tagName === 'INPUT') {
+      const type = (node.type || 'text').toLowerCase();
+      if (
+        type === 'button' ||
+        type === 'submit' ||
+        type === 'reset' ||
+        type === 'checkbox' ||
+        type === 'radio' ||
+        type === 'range' ||
+        type === 'file' ||
+        type === 'color' ||
+        type === 'hidden'
+      ) {
+        return false;
+      }
+      return !node.disabled && !node.readOnly;
+    }
+    return false;
+  }
+
+  function getEffectiveViewportHeight() {
+    const vv = window.visualViewport;
+    if (vv && vv.height > 0 && (!vv.scale || vv.scale <= 1.05)) {
+      return Math.round(vv.height);
+    }
+    return window.innerHeight;
+  }
+
+  function scrollFocusedInputIntoInspector(target) {
+    if (!isMobileLayout() || !target || !el.inspectorScroll || !el.inspectorScroll.contains(target)) {
+      return;
+    }
+    const anchor = target.closest('.field, .adv-grid-row, .rgb-row') || target;
+    const containerRect = el.inspectorScroll.getBoundingClientRect();
+    const anchorRect = anchor.getBoundingClientRect();
+    const targetRect = target.getBoundingClientRect();
+    const pad = 10;
+
+    if (anchorRect.top < containerRect.top + pad) {
+      el.inspectorScroll.scrollTop -= containerRect.top + pad - anchorRect.top;
+    } else if (targetRect.bottom > containerRect.bottom - pad) {
+      el.inspectorScroll.scrollTop += targetRect.bottom - (containerRect.bottom - pad);
+    }
+  }
+
+  function clearMobileViewportVars() {
+    const root = document.documentElement;
+    root.style.removeProperty('--vv-height');
+    root.style.removeProperty('--vv-top');
+    root.classList.remove('is-kb-open');
+    mobileViewport.kbOpen = false;
+    mobileViewport.lastVvHeight = 0;
+  }
+
+  function syncMobileViewport(options) {
+    const opts = options || {};
+    const root = document.documentElement;
+    if (!isMobileLayout()) {
+      if (mobileViewport.kbOpen || root.style.getPropertyValue('--vv-height')) {
+        clearMobileViewportVars();
+        syncMobileStageHeight();
+        if (state.lastMeta) {
+          if (state.zoomMode === 'fit') applyCanvasTransform();
+          else updatePannableState();
+        }
+      }
+      return;
+    }
+
+    const vv = window.visualViewport;
+    const isPageZoomed = Boolean(vv && vv.scale && vv.scale > 1.05);
+    const winW = window.innerWidth;
+    const vvH = !isPageZoomed && vv && vv.height > 0 ? Math.round(vv.height) : window.innerHeight;
+    const vvTop = !isPageZoomed && vv ? Math.max(0, Math.round(vv.offsetTop || 0)) : 0;
+
+    if (mobileViewport.lastWidth === 0 || Math.abs(winW - mobileViewport.lastWidth) > 40) {
+      mobileViewport.lastWidth = winW;
+      mobileViewport.restHeight = Math.max(vvH, window.innerHeight);
+    }
+
+    const activeEl = document.activeElement;
+    const inputFocused = isEditableInput(activeEl);
+
+    if (!inputFocused) {
+      mobileViewport.restHeight = Math.max(vvH, window.innerHeight);
+    } else if (vvH > mobileViewport.restHeight) {
+      mobileViewport.restHeight = vvH;
+    }
+
+    const viewportShrunk =
+      mobileViewport.restHeight > 0 && vvH < mobileViewport.restHeight - 110;
+    const coarsePointer = Boolean(
+      window.matchMedia && window.matchMedia('(pointer: coarse)').matches
+    );
+
+    let nextKbOpen = false;
+    if (inputFocused) {
+      if (viewportShrunk || (coarsePointer && vvH <= 500)) {
+        nextKbOpen = true;
+      } else if (opts.keepIfOpen && mobileViewport.kbOpen) {
+        nextKbOpen = true;
+      }
+    }
+
+    const prevKbOpen = mobileViewport.kbOpen;
+    const prevVvHeight = mobileViewport.lastVvHeight;
+    mobileViewport.kbOpen = nextKbOpen;
+    mobileViewport.lastVvHeight = vvH;
+
+    if (!isPageZoomed) {
+      root.style.setProperty('--vv-height', `${vvH}px`);
+      root.style.setProperty('--vv-top', `${vvTop}px`);
+    }
+    root.classList.toggle('is-kb-open', nextKbOpen);
+
+    const layoutChanged = prevKbOpen !== nextKbOpen || Math.abs(prevVvHeight - vvH) >= 4;
+    if (layoutChanged) {
+      syncMobileStageHeight();
+      if (state.lastMeta) {
+        if (state.zoomMode === 'fit' || state.zoomScale <= computeFitScale() + 0.001) {
+          resetViewToFit();
+          applyCanvasTransform();
+        } else {
+          updatePannableState();
+        }
+      }
+    }
+
+    if (nextKbOpen && inputFocused && (layoutChanged || opts.scrollInput)) {
+      scrollFocusedInputIntoInspector(activeEl);
+    }
+
+    if (prevKbOpen && !nextKbOpen && (window.scrollY !== 0 || window.scrollX !== 0)) {
+      window.scrollTo(0, 0);
+    }
+  }
+
   function syncMobileStageHeight() {
-    if (window.innerWidth > 860) {
+    if (!isMobileLayout()) {
       el.stageViewport.style.height = '';
       return;
     }
+
+    const availViewportH = getEffectiveViewportHeight();
     const cw = el.previewCanvas.width;
     const ch = el.previewCanvas.height;
+
+    if (mobileViewport.kbOpen) {
+      const minInspectorH = availViewportH < 300 ? 115 : 155;
+      const maxKbH = Math.max(
+        96,
+        Math.min(Math.round(availViewportH * 0.48), availViewportH - minInspectorH)
+      );
+      if (!state.lastMeta || !cw || !ch) {
+        el.stageViewport.style.height = `${Math.min(126, maxKbH)}px`;
+        return;
+      }
+      const viewportW = el.stageViewport.clientWidth || window.innerWidth;
+      const availW = Math.max(120, viewportW - 20);
+      const idealImgH = (availW * ch) / cw;
+      const padY = 40; // 上32px + 下8px
+      const minKbH = Math.min(110, maxKbH);
+      const targetH = Math.max(minKbH, Math.min(maxKbH, Math.ceil(idealImgH + padY)));
+      el.stageViewport.style.height = `${targetH}px`;
+      return;
+    }
+
     if (!state.lastMeta || !cw || !ch) {
       el.stageViewport.style.height = '';
       return;
@@ -1165,8 +1411,8 @@
     const availW = Math.max(120, viewportW - 24);
     const idealImgH = (availW * ch) / cw;
     const padY = 54; // 上40px + 下14px
-    const minH = 160;
-    const maxH = Math.max(220, Math.round(window.innerHeight * 0.44));
+    const maxH = Math.max(120, Math.min(Math.round(availViewportH * 0.44), availViewportH - 160));
+    const minH = Math.min(160, maxH);
     const targetH = Math.max(minH, Math.min(maxH, Math.ceil(idealImgH + padY)));
     el.stageViewport.style.height = `${targetH}px`;
   }
@@ -1176,9 +1422,10 @@
     const ch = el.previewCanvas.height;
     if (!cw || !ch) return 1;
 
-    const isMobile = window.innerWidth <= 860;
-    const padX = isMobile ? 24 : 64;
-    const padY = isMobile ? 54 : 116;
+    const isMobile = isMobileLayout();
+    const isKbOpen = isMobile && mobileViewport.kbOpen;
+    const padX = isKbOpen ? 20 : isMobile ? 24 : 64;
+    const padY = isKbOpen ? 40 : isMobile ? 54 : 116;
     const availW = Math.max(40, el.canvasStage.clientWidth - padX);
     const availH = Math.max(40, el.canvasStage.clientHeight - padY);
     return Math.min(availW / cw, availH / ch, 1);
@@ -1469,6 +1716,98 @@
       scheduleRender(false);
     });
 
+    const getAutoValueForInput = (targetId) => {
+      if (targetId === 'input-line-width') {
+        return state.lastMeta && Number.isFinite(state.lastMeta.autoLineWidth)
+          ? state.lastMeta.autoLineWidth
+          : NaN;
+      }
+      if (targetId === 'input-text-size') {
+        if (!state.lastMeta) return NaN;
+        if (state.lastMeta.fittedTextSize != null && Number.isFinite(state.lastMeta.fittedTextSize)) {
+          return state.lastMeta.fittedTextSize;
+        }
+        return Number.isFinite(state.lastMeta.autoTextSize) ? state.lastMeta.autoTextSize : NaN;
+      }
+      if (targetId === 'pdf-dpi') {
+        return 200;
+      }
+      return NaN;
+    };
+
+    const computeSteppedValue = (currentRaw, delta, min, max, fallbackAuto) => {
+      const eps = 1e-9;
+      let base = Number(currentRaw);
+      const isEmpty = String(currentRaw).trim() === '' || !Number.isFinite(base);
+      if (isEmpty) {
+        if (Number.isFinite(fallbackAuto)) {
+          base = fallbackAuto;
+        } else {
+          return delta > 0 ? Math.max(min, 1) : min;
+        }
+      }
+
+      const isInt = Math.abs(base - Math.round(base)) < eps;
+      let next;
+      if (isInt) {
+        const intBase = Math.round(base);
+        next = delta > 0 ? intBase + 1 : intBase - 1;
+      } else {
+        // 小数のときは押した方向で一番近い整数へスナップ（‹: 切り捨て / ›: 切り上げ）
+        next = delta > 0 ? Math.ceil(base - eps) : Math.floor(base + eps);
+      }
+
+      if (next < min) {
+        if (isEmpty && Number.isFinite(fallbackAuto)) {
+          next = min;
+        } else {
+          next = base > 1 && 1 >= min ? 1 : base;
+        }
+      }
+      if (Number.isFinite(max) && next > max) {
+        next = max;
+      }
+      return next;
+    };
+
+    let pdfDpiTimer = null;
+    const commitPdfDpi = (immediate) => {
+      clearTimeout(pdfDpiTimer);
+      settings.dpi = el.pdfDpi.value;
+      saveSettings();
+      if (immediate) {
+        scheduleRender(true);
+      } else {
+        pdfDpiTimer = setTimeout(() => scheduleRender(true), 260);
+      }
+    };
+
+    // 左右 ‹ › ボタンで 1 ずつ増減（小数は押した方向の一番近い整数へスナップ・自動欄は自動値から開始・非フォーカス）
+    document.querySelectorAll('.grid-stepper-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const targetId = btn.dataset.stepTarget;
+        const delta = Number(btn.dataset.stepDelta) || 0;
+        const inputEl = targetId ? document.getElementById(targetId) : null;
+        if (!inputEl || !delta) return;
+
+        const min = inputEl.min !== '' ? Number(inputEl.min) : 0.0001;
+        const max = inputEl.max !== '' ? Number(inputEl.max) : Infinity;
+        const autoVal = getAutoValueForInput(targetId);
+        const next = computeSteppedValue(inputEl.value, delta, min, max, autoVal);
+        if (!Number.isFinite(next) || next < min) return;
+
+        const nextStr = String(next);
+        if (inputEl.value === nextStr) return;
+
+        inputEl.value = nextStr;
+        if (targetId === 'pdf-dpi') {
+          commitPdfDpi(false);
+        } else {
+          inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+      });
+    });
+
     // カラーパレット開閉
     el.btnPaletteToggle.addEventListener('click', () => setPaletteOpen(!state.paletteOpen));
 
@@ -1579,7 +1918,6 @@
       syncTextActionBtn();
       saveSettings();
       scheduleRender(true);
-      el.inputText.focus();
     });
 
     el.inputText.addEventListener('input', () => {
@@ -1588,16 +1926,39 @@
       syncTextActionBtn();
       saveSettings();
       scheduleRender(false);
+      if (mobileViewport.kbOpen) {
+        scrollFocusedInputIntoInspector(el.inputText);
+      }
     });
 
-    el.inputLineWidth.addEventListener('input', () => {
-      settings.lineWidth = el.inputLineWidth.value;
+    const bindAutoStepNumberInput = (inputEl, targetId, applyVal) => {
+      // キーボード上下矢印：空欄（自動適用中）なら現在の自動値から ±1、小数なら一番近い整数へ
+      inputEl.addEventListener('keydown', (e) => {
+        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+        e.preventDefault();
+        const delta = e.key === 'ArrowUp' ? 1 : -1;
+        const min = inputEl.min !== '' ? Number(inputEl.min) : 1;
+        const max = inputEl.max !== '' ? Number(inputEl.max) : Infinity;
+        const autoVal = getAutoValueForInput(targetId);
+        const next = computeSteppedValue(inputEl.value, delta, min, max, autoVal);
+        if (!Number.isFinite(next)) return;
+        inputEl.value = String(next);
+        applyVal(inputEl.value);
+      });
+
+      inputEl.addEventListener('input', () => {
+        applyVal(inputEl.value);
+      });
+    };
+
+    bindAutoStepNumberInput(el.inputLineWidth, 'input-line-width', (val) => {
+      settings.lineWidth = val;
       saveSettings();
       scheduleRender(false);
     });
 
-    el.inputTextSize.addEventListener('input', () => {
-      settings.textSize = el.inputTextSize.value;
+    bindAutoStepNumberInput(el.inputTextSize, 'input-text-size', (val) => {
+      settings.textSize = val;
       saveSettings();
       scheduleRender(false);
     });
@@ -1606,12 +1967,19 @@
       state.outputNameEdited = el.inputOutputName.value.trim().length > 0;
     });
 
-    if (el.advancedDetails) {
-      el.advancedDetails.addEventListener('toggle', () => {
-        if (el.advancedDetails.open) {
-          requestAnimationFrame(() => {
-            el.advancedDetails.scrollIntoView({ behavior: 'smooth', block: 'end' });
-          });
+    if (el.btnAdvancedToggle && el.advancedBody) {
+      el.btnAdvancedToggle.addEventListener('click', () => {
+        const willOpen = el.advancedBody.classList.contains('is-hidden');
+        el.advancedBody.classList.toggle('is-hidden', !willOpen);
+        el.btnAdvancedToggle.setAttribute('aria-expanded', String(willOpen));
+        if (willOpen && el.inspectorScroll) {
+          void el.advancedBody.offsetHeight;
+          const scrollToBottom = () => {
+            el.inspectorScroll.scrollTop = el.inspectorScroll.scrollHeight;
+          };
+          scrollToBottom();
+          requestAnimationFrame(scrollToBottom);
+          setTimeout(scrollToBottom, 60);
         }
       });
     }
@@ -1620,25 +1988,17 @@
     const updatePdfPage = (nextPage) => {
       if (state.sourceType !== 'pdf') return;
       const clamped = Math.max(1, Math.min(state.pdfNumPages, nextPage));
-      if (clamped === state.pdfPage && Number(el.pdfPage.value) === clamped) return;
+      if (clamped === state.pdfPage) return;
       state.pdfPage = clamped;
-      el.pdfPage.value = String(clamped);
       if (!state.outputNameEdited) {
         el.inputOutputName.value = defaultOutputName();
       }
       scheduleRender(true);
     };
 
-    el.pdfPrev.addEventListener('click', () => updatePdfPage(state.pdfPage - 1));
-    el.pdfNext.addEventListener('click', () => updatePdfPage(state.pdfPage + 1));
     el.stagePdfPrev.addEventListener('click', () => updatePdfPage(state.pdfPage - 1));
     el.stagePdfNext.addEventListener('click', () => updatePdfPage(state.pdfPage + 1));
-    el.pdfPage.addEventListener('change', () => updatePdfPage(parseInt(el.pdfPage.value, 10) || 1));
-    el.pdfDpi.addEventListener('change', () => {
-      settings.dpi = el.pdfDpi.value;
-      saveSettings();
-      scheduleRender(true);
-    });
+    el.pdfDpi.addEventListener('change', () => commitPdfDpi(true));
 
     // 元画像との比較（押している間だけ格子を隠して元画像を表示）
     let activeComparePointerId = null;
@@ -1763,9 +2123,9 @@
       { passive: false }
     );
 
-    // ドラッグパン（スクロール位置を1:1で移動）
+    // ドラッグパン（マウス操作でスクロール位置を1:1移動。タッチ1本指はネイティブ慣性スクロールに任せる）
     el.canvasStage.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 || !state.lastMeta) return;
+      if (e.pointerType === 'touch' || e.button !== 0 || !state.lastMeta) return;
       const canScroll =
         el.canvasStage.scrollWidth > el.canvasStage.clientWidth + 1 ||
         el.canvasStage.scrollHeight > el.canvasStage.clientHeight + 1;
@@ -1803,15 +2163,183 @@
     el.canvasStage.addEventListener('pointerup', endPan);
     el.canvasStage.addEventListener('pointercancel', endPan);
 
-    // リサイズ追従
+    // スマホ向け 2本指ピンチズーム（プレビュー画像のみを2本指の中心基準で拡大縮小）
+    let pinchActive = false;
+    let pinchStartDist = 0;
+    let pinchStartScale = 1;
+
+    const getTouchMetrics = (touches) => {
+      const dx = touches[1].clientX - touches[0].clientX;
+      const dy = touches[1].clientY - touches[0].clientY;
+      return {
+        dist: Math.hypot(dx, dy),
+        midX: (touches[0].clientX + touches[1].clientX) / 2,
+        midY: (touches[0].clientY + touches[1].clientY) / 2,
+      };
+    };
+
+    el.canvasStage.addEventListener(
+      'touchstart',
+      (e) => {
+        if (!state.lastMeta || e.touches.length !== 2) return;
+        const { dist } = getTouchMetrics(e.touches);
+        if (dist < 10) return;
+        pinchActive = true;
+        pinchStartDist = dist;
+        pinchStartScale = state.zoomScale;
+        endPan();
+      },
+      { passive: true }
+    );
+
+    el.canvasStage.addEventListener(
+      'touchmove',
+      (e) => {
+        if (!pinchActive || !state.lastMeta || e.touches.length !== 2) return;
+        e.preventDefault();
+        const { dist, midX, midY } = getTouchMetrics(e.touches);
+        if (pinchStartDist <= 0) return;
+        const nextScale = pinchStartScale * (dist / pinchStartDist);
+        setManualZoom(nextScale, midX, midY);
+      },
+      { passive: false }
+    );
+
+    const endPinch = (e) => {
+      if (e.touches.length < 2) {
+        pinchActive = false;
+      }
+    };
+    el.canvasStage.addEventListener('touchend', endPinch, { passive: true });
+    el.canvasStage.addEventListener('touchcancel', endPinch, { passive: true });
+
+    // リサイズ・スマホ仮想キーボード追従
+    const clearFocusTimers = () => {
+      while (mobileViewport.focusTimers.length > 0) {
+        clearTimeout(mobileViewport.focusTimers.pop());
+      }
+    };
+
+    document.addEventListener('focusin', (e) => {
+      if (!isMobileLayout() || !isEditableInput(e.target)) return;
+      clearTimeout(mobileViewport.blurTimer);
+      clearFocusTimers();
+      syncMobileViewport({ scrollInput: true, keepIfOpen: true });
+      [80, 260, 450].forEach((ms) => {
+        mobileViewport.focusTimers.push(
+          setTimeout(() => {
+            syncMobileViewport({ scrollInput: true, keepIfOpen: ms < 300 });
+          }, ms)
+        );
+      });
+    });
+
+    document.addEventListener('focusout', (e) => {
+      if (!isEditableInput(e.target)) return;
+      clearFocusTimers();
+      clearTimeout(mobileViewport.blurTimer);
+      mobileViewport.blurTimer = setTimeout(() => {
+        syncMobileViewport();
+      }, 120);
+    });
+
+    // 単一行入力欄で Enter / 完了 を押したらキーボードを閉じる
+    document.addEventListener('keydown', (e) => {
+      if (
+        e.key === 'Enter' &&
+        e.target &&
+        e.target.tagName === 'INPUT' &&
+        isEditableInput(e.target)
+      ) {
+        e.target.blur();
+      }
+    });
+
+    // キーボード表示中の「完了」ボタン
+    if (el.btnKbDone) {
+      el.btnKbDone.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        if (isEditableInput(document.activeElement)) {
+          document.activeElement.blur();
+        }
+      });
+      el.btnKbDone.addEventListener('click', () => {
+        if (isEditableInput(document.activeElement)) {
+          document.activeElement.blur();
+        }
+      });
+    }
+
+    // スマホでキーボード表示中にプレビュー領域を軽くタップしたらキーボードを閉じる
+    let stageTapStart = null;
+    el.stageViewport.addEventListener(
+      'touchstart',
+      (e) => {
+        if (
+          !isMobileLayout() ||
+          e.touches.length !== 1 ||
+          !isEditableInput(document.activeElement) ||
+          e.target.closest('button')
+        ) {
+          stageTapStart = null;
+          return;
+        }
+        stageTapStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+      },
+      { passive: true }
+    );
+    el.stageViewport.addEventListener(
+      'touchend',
+      (e) => {
+        if (!stageTapStart) return;
+        const start = stageTapStart;
+        stageTapStart = null;
+        if (e.touches.length !== 0 || e.changedTouches.length !== 1) return;
+        const t = e.changedTouches[0];
+        if (Math.hypot(t.clientX - start.x, t.clientY - start.y) < 10) {
+          if (isEditableInput(document.activeElement)) {
+            document.activeElement.blur();
+          }
+        }
+      },
+      { passive: true }
+    );
+    el.stageViewport.addEventListener(
+      'touchcancel',
+      () => {
+        stageTapStart = null;
+      },
+      { passive: true }
+    );
+
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', () => syncMobileViewport());
+      window.visualViewport.addEventListener('scroll', () => syncMobileViewport());
+    }
+
+    window.addEventListener(
+      'scroll',
+      () => {
+        if (isMobileLayout()) {
+          syncMobileViewport();
+        }
+      },
+      { passive: true }
+    );
+
     window.addEventListener('resize', () => {
-      syncMobileStageHeight();
-      if (!state.lastMeta) return;
-      if (state.zoomMode === 'fit' || state.zoomScale <= computeFitScale() + 0.001) {
-        resetViewToFit();
-        applyCanvasTransform();
+      if (isMobileLayout()) {
+        syncMobileViewport();
       } else {
-        updatePannableState();
+        clearMobileViewportVars();
+        syncMobileStageHeight();
+        if (!state.lastMeta) return;
+        if (state.zoomMode === 'fit' || state.zoomScale <= computeFitScale() + 0.001) {
+          resetViewToFit();
+          applyCanvasTransform();
+        } else {
+          updatePannableState();
+        }
       }
     });
   }
@@ -1824,6 +2352,7 @@
     applyTheme(getCurrentTheme(), false);
     syncUiFromSettings();
     bindEvents();
+    syncMobileViewport();
     await ensureWebFontReady();
     if (state.imageSource) {
       await renderNow();
