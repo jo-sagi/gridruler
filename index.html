@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=27">
+  <link rel="stylesheet" href="styles.css?v=29">
   <script>
     (function () {
       try {
@@ -27,8 +27,8 @@
     })();
   </script>
   <script defer src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
-  <script defer src="grid-engine.js?v=23"></script>
-  <script defer src="app.js?v=27"></script>
+  <script defer src="grid-engine.js?v=29"></script>
+  <script defer src="app.js?v=30"></script>
 </head>
 <body>
   <div class="app-shell">
@@ -169,14 +169,27 @@
               </div>
             </div>
 
-            <button type="button" id="btn-palette-toggle" class="btn-palette-bar" aria-expanded="false" aria-controls="rgb-palette">
-              <span id="color-preview-dot" class="color-preview-dot"></span>
-              <span id="color-code-display" class="palette-bar-code">#ff0000</span>
-              <span class="palette-bar-label">カラーパレットを開く</span>
-              <svg class="palette-chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polyline points="6 9 12 15 18 9"/>
-              </svg>
-            </button>
+            <div id="palette-bar" class="palette-bar">
+              <button type="button" id="color-preview-dot" class="color-preview-dot" aria-label="カラーパレットを開閉"></button>
+              <input
+                type="text"
+                id="color-code-input"
+                class="palette-bar-code-input"
+                value="#ff0000"
+                maxlength="9"
+                spellcheck="false"
+                autocomplete="off"
+                autocapitalize="off"
+                enterkeyhint="done"
+                aria-label="格子の色コード（HEX）"
+              >
+              <button type="button" id="btn-palette-toggle" class="btn-palette-toggle" aria-expanded="false" aria-controls="rgb-palette">
+                <span class="palette-bar-label">カラーパレットを開く</span>
+                <svg class="palette-chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="6 9 12 15 18 9"/>
+                </svg>
+              </button>
+            </div>
 
             <!-- カラーパレット（2Dスペクトル + R/G/Bスライダー横並び + 色相バー） -->
             <div id="rgb-palette" class="rgb-palette is-hidden" role="region" aria-label="カラーパレット">
@@ -264,7 +277,7 @@
                 <label class="option-label" for="pdf-dpi">PDF解像度</label>
                 <div class="grid-stepper grid-stepper-compact">
                   <button type="button" class="grid-stepper-btn" data-step-target="pdf-dpi" data-step-delta="-1" aria-label="PDF解像度を1減らす">‹</button>
-                  <input type="number" id="pdf-dpi" class="input grid-stepper-input" value="200" min="36" max="600" step="1" inputmode="numeric" enterkeyhint="done">
+                  <input type="number" id="pdf-dpi" class="input grid-stepper-input" min="36" max="600" step="1" inputmode="numeric" enterkeyhint="done" placeholder="自動 (200)">
                   <button type="button" class="grid-stepper-btn" data-step-target="pdf-dpi" data-step-delta="1" aria-label="PDF解像度を1増やす">›</button>
                 </div>
                 <span class="option-unit">dpi</span>

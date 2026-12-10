@@ -23,7 +23,7 @@
     text: '',
     lineWidth: '',
     textSize: '',
-    dpi: '200',
+    dpi: '',
   };
 
   // アプリ状態
@@ -99,10 +99,11 @@
     inputWidth: document.getElementById('input-width'),
     inputHeight: document.getElementById('input-height'),
 
+    paletteBar: document.getElementById('palette-bar'),
     btnPaletteToggle: document.getElementById('btn-palette-toggle'),
     paletteBarLabel: document.querySelector('.palette-bar-label'),
     colorPreviewDot: document.getElementById('color-preview-dot'),
-    colorCodeDisplay: document.getElementById('color-code-display'),
+    colorCodeInput: document.getElementById('color-code-input'),
     rgbPalette: document.getElementById('rgb-palette'),
     paletteSv: document.getElementById('palette-sv'),
     paletteSvThumb: document.getElementById('palette-sv-thumb'),
@@ -213,7 +214,7 @@
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return { ...DEFAULT_SETTINGS };
       const parsed = JSON.parse(raw);
-      const merged = { ...DEFAULT_SETTINGS, ...parsed, text: '', lineWidth: '', textSize: '' };
+      const merged = { ...DEFAULT_SETTINGS, ...parsed, text: '', lineWidth: '', textSize: '', dpi: '' };
       if (typeof merged.color === 'string' && merged.color.trim().toLowerCase() === 'red') {
         merged.color = '#ff0000';
       }
@@ -225,7 +226,7 @@
 
   function saveSettings() {
     try {
-      const toSave = { ...settings, text: '', lineWidth: '', textSize: '' };
+      const toSave = { ...settings, text: '', lineWidth: '', textSize: '', dpi: '' };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(toSave));
     } catch (_) {
       // プライベートブラウザ等で書き込めなくても無視
@@ -427,6 +428,9 @@
     state.paletteOpen = Boolean(open);
     el.rgbPalette.classList.toggle('is-hidden', !state.paletteOpen);
     el.btnPaletteToggle.setAttribute('aria-expanded', String(state.paletteOpen));
+    if (el.paletteBar) {
+      el.paletteBar.classList.toggle('is-open', state.paletteOpen);
+    }
     if (el.paletteBarLabel) {
       el.paletteBarLabel.textContent = state.paletteOpen ? '' : 'カラーパレットを開く';
     }
@@ -475,7 +479,9 @@
 
     settings.color = hex;
     el.colorPreviewDot.style.background = hex;
-    if (el.colorCodeDisplay) el.colorCodeDisplay.textContent = hex;
+    if (el.colorCodeInput && document.activeElement !== el.colorCodeInput) {
+      el.colorCodeInput.value = hex;
+    }
     syncPaletteUi(cr, cg, cb, preserveHue);
     el.swatchBtns.forEach((btn) => {
       try {
@@ -489,11 +495,13 @@
     scheduleRender(Boolean(immediate));
   }
 
-  function syncColorIndicator(colorValue) {
+  function syncColorIndicator(colorValue, forceCodeInput) {
     try {
       const parsed = GridEngine.parseColor(colorValue);
       el.colorPreviewDot.style.background = parsed.hex;
-      if (el.colorCodeDisplay) el.colorCodeDisplay.textContent = parsed.hex;
+      if (el.colorCodeInput && (forceCodeInput || document.activeElement !== el.colorCodeInput)) {
+        el.colorCodeInput.value = parsed.hex;
+      }
       syncPaletteUi(parsed.r, parsed.g, parsed.b, false);
       el.swatchBtns.forEach((btn) => {
         try {
@@ -774,8 +782,10 @@
   function resetPerImageManualOverrides() {
     settings.lineWidth = '';
     settings.textSize = '';
+    settings.dpi = '';
     el.inputLineWidth.value = '';
     el.inputTextSize.value = '';
+    el.pdfDpi.value = '';
   }
 
   function clearLoadedFile() {
@@ -973,7 +983,8 @@
     const pageNum = Math.max(1, Math.min(state.pdfNumPages, Math.round(Number(state.pdfPage) || 1)));
     state.pdfPage = pageNum;
 
-    let dpi = Number(settings.dpi);
+    const rawDpi = String(settings.dpi || '').trim();
+    let dpi = rawDpi === '' ? 200 : Number(rawDpi);
     if (!Number.isFinite(dpi) || dpi < 36) dpi = 200;
     dpi = Math.min(600, Math.max(36, dpi));
 
@@ -1275,7 +1286,7 @@
     if (!isMobileLayout() || !target || !el.inspectorScroll || !el.inspectorScroll.contains(target)) {
       return;
     }
-    const anchor = target.closest('.field, .option-row, .rgb-row') || target;
+    const anchor = target.closest('.field, .option-row, .rgb-row, .palette-bar') || target;
     const containerRect = el.inspectorScroll.getBoundingClientRect();
     const anchorRect = anchor.getBoundingClientRect();
     const targetRect = target.getBoundingClientRect();
@@ -1658,8 +1669,29 @@
     });
   }
 
+  let isDownloadingPng = false;
+
+  function isIosLikeDevice() {
+    const ua = navigator.userAgent || '';
+    if (/iPad|iPhone|iPod/i.test(ua)) return true;
+    return /Macintosh/i.test(ua) && navigator.maxTouchPoints > 1;
+  }
+
+  function triggerBlobDownload(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast(`「${filename}」を保存しました`);
+  }
+
   async function downloadPng() {
-    if (!state.lastMeta) return;
+    if (!state.lastMeta || isDownloadingPng) return;
+    isDownloadingPng = true;
     try {
       const blob = await canvasToPngBlob();
       let filename = (el.inputOutputName.value || '').trim() || defaultOutputName();
@@ -1667,17 +1699,35 @@
         filename += '.png';
       }
 
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-      showToast(`「${filename}」を保存しました`);
+      // iPhone / iPad では共有シートから「画像を保存」で直接写真アルバムへ保存できるようにする
+      if (
+        isIosLikeDevice() &&
+        typeof window.File === 'function' &&
+        typeof navigator.share === 'function'
+      ) {
+        const pngFile = new File([blob], filename, { type: 'image/png' });
+        const canShareFile =
+          typeof navigator.canShare !== 'function' || navigator.canShare({ files: [pngFile] });
+        if (canShareFile) {
+          try {
+            // files のみ渡すことで iOS が画像単体と認識し「画像を保存」が標準表示される
+            await navigator.share({ files: [pngFile] });
+            showToast('保存・共有が完了しました');
+            return;
+          } catch (shareErr) {
+            if (shareErr && shareErr.name === 'AbortError') {
+              return;
+            }
+            // 共有シート起動に失敗した場合は通常ダウンロードへフォールバック
+          }
+        }
+      }
+
+      triggerBlobDownload(blob, filename);
     } catch (err) {
       setError(err.message || '保存に失敗しました。');
+    } finally {
+      isDownloadingPng = false;
     }
   }
 
@@ -1944,8 +1994,59 @@
       });
     });
 
-    // カラーパレット開閉
-    el.btnPaletteToggle.addEventListener('click', () => setPaletteOpen(!state.paletteOpen));
+    // カラーパレット開閉 & HEXコード直接入力
+    const togglePalette = () => setPaletteOpen(!state.paletteOpen);
+    el.btnPaletteToggle.addEventListener('click', togglePalette);
+    el.colorPreviewDot.addEventListener('click', togglePalette);
+
+    const parseColorInputLoose = (raw, allowNamed) => {
+      const trimmed = String(raw || '').trim();
+      if (!trimmed) return null;
+      const hexBody = trimmed.startsWith('#') ? trimmed.slice(1) : trimmed;
+      if (/^[0-9a-fA-F]{6}$/.test(hexBody) || /^[0-9a-fA-F]{3}$/.test(hexBody)) {
+        try {
+          return GridEngine.parseColor('#' + hexBody);
+        } catch (_) {
+          return null;
+        }
+      }
+      if (allowNamed) {
+        try {
+          return GridEngine.parseColor(trimmed);
+        } catch (_) {
+          return null;
+        }
+      }
+      return null;
+    };
+
+    if (el.colorCodeInput) {
+      el.colorCodeInput.addEventListener('focus', () => {
+        if (el.paletteBar) el.paletteBar.classList.add('is-editing');
+      });
+
+      el.colorCodeInput.addEventListener('input', () => {
+        const parsed = parseColorInputLoose(el.colorCodeInput.value, false);
+        if (!parsed) return;
+        settings.color = parsed.hex;
+        syncColorIndicator(parsed.hex, false);
+        saveSettings();
+        scheduleRender(false);
+      });
+
+      el.colorCodeInput.addEventListener('blur', () => {
+        if (el.paletteBar) el.paletteBar.classList.remove('is-editing');
+        const parsed = parseColorInputLoose(el.colorCodeInput.value, true);
+        if (parsed) {
+          settings.color = parsed.hex;
+          syncColorIndicator(parsed.hex, true);
+          saveSettings();
+          scheduleRender(true);
+        } else {
+          syncColorIndicator(settings.color, true);
+        }
+      });
+    }
 
     // 2D 彩度・明度マップ操作
     const updateSvFromPointer = (clientX, clientY) => {
@@ -2134,6 +2235,15 @@
 
     el.stagePdfPrev.addEventListener('click', () => updatePdfPage(state.pdfPage - 1));
     el.stagePdfNext.addEventListener('click', () => updatePdfPage(state.pdfPage + 1));
+    el.pdfDpi.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+      e.preventDefault();
+      const delta = e.key === 'ArrowUp' ? 1 : -1;
+      const next = computeSteppedValue(el.pdfDpi.value, delta, 36, 600, 200);
+      if (!Number.isFinite(next)) return;
+      el.pdfDpi.value = String(next);
+      commitPdfDpi(false);
+    });
     el.pdfDpi.addEventListener('change', () => commitPdfDpi(true));
 
     // 元画像との比較（押している間だけ格子を隠して元画像を表示）

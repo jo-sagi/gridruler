@@ -444,13 +444,22 @@
     // 2. 元画像の貼り付け
     ctx.drawImage(source, pad, pad, w, h);
 
-    // 3. 格子線（左上が基準。画像の外枠には引かず、内側の区切り線のみ描く）
+    // 3. 格子線（左上が基準。画像の4辺の外枠と内側の区切り線を描く）
     ctx.save();
     ctx.strokeStyle = lineRgb.css;
     ctx.lineWidth = lineWidth;
     ctx.lineCap = 'butt';
+    ctx.lineJoin = 'miter';
 
     const snap = (coord) => (lineWidth % 2 === 1 ? Math.round(coord) + 0.5 : Math.round(coord));
+
+    // 画像の4辺（線幅分を内側へ寄せて描き、余白へのはみ出しや元画像比較時の枠残りを防ぐ）
+    const halfLw = lineWidth / 2;
+    const bx = w > lineWidth ? pad + halfLw : pad;
+    const by = h > lineWidth ? pad + halfLw : pad;
+    const bw = w > lineWidth ? w - lineWidth : w;
+    const bh = h > lineWidth ? h - lineWidth : h;
+    ctx.strokeRect(bx, by, bw, bh);
 
     ctx.beginPath();
     for (let k = 1; k < nCols; k++) {
