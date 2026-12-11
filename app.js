@@ -2262,12 +2262,64 @@
       }
     });
 
-    // iOS Safari でのボタン連打・高速ダブルタップによるページ拡大を確実に抑止
-    // （2回目以降の短時間タップは preventDefault で拡大を止めつつ、ボタン自体の click は確実に発火させる）
-    let lastUiTouchEnd = 0;
+    // 画像プレビュー（画像読込済み）以外のブラウザ拡大（ピンチ・ダブルタップ・Ctrl+ホイール）を全面抑止
+    // 1. iOS Safari 固有のピンチジェスチャー（gesturestart/change）を全面ブロック（プレビューは独自ピンチで動作）
+    const blockNativeGesture = (e) => {
+      e.preventDefault();
+    };
+    document.addEventListener('gesturestart', blockNativeGesture, { passive: false });
+    document.addEventListener('gesturechange', blockNativeGesture, { passive: false });
+    document.addEventListener('gestureend', blockNativeGesture, { passive: false });
+
+    // 2. 画像未読込時、またはプレビュー領域外での2本指ピンチをブロック
+    document.addEventListener(
+      'touchmove',
+      (e) => {
+        if (e.touches.length >= 2) {
+          const inLoadedPreview =
+            Boolean(state.lastMeta) &&
+            e.target &&
+            e.target.nodeType === 1 &&
+            Boolean(e.target.closest('#canvas-stage'));
+          if (!inLoadedPreview && e.cancelable) {
+            e.preventDefault();
+          }
+        }
+      },
+      { passive: false }
+    );
+
+    // 3. トラックパッド／Ctrl+ホイールによるページ全体拡大もプレビュー（読込済み）以外はブロック
+    window.addEventListener(
+      'wheel',
+      (e) => {
+        if (!e.ctrlKey && !e.metaKey) return;
+        const inLoadedPreview =
+          Boolean(state.lastMeta) &&
+          e.target &&
+          e.target.nodeType === 1 &&
+          Boolean(e.target.closest('#canvas-stage'));
+        if (!inLoadedPreview) {
+          e.preventDefault();
+        }
+      },
+      { passive: false }
+    );
+
+    // 4. iOS Safari のボタン連打・ダブルタップによるページ拡大を確実に抑止
+    //    - 通常の操作ボタン（月／太陽、‹ ›、色、タブ等）は毎回のタップで preventDefault + click を即時実行し、
+    //      Safari のダブルタップ判定自体を起こさせない
+    //    - OS シートを起動するボタン（ファイル選択・変更・保存）は初回クリック権限を保ちつつ連続タップ拡大のみ抑止
+    //    - 画像読込済みのプレビュー上でのダブルタップはページ拡大ではなくプレビュー画像の拡大縮小を実行
+    let lastAnyTouchEnd = 0;
+    let lastStageTapTime = 0;
+    let lastStageTapPos = null;
     let uiTouchStart = null;
     let uiTouchMoved = false;
     let uiMultiTouch = false;
+
+    const isNativeSheetTrigger = (node) =>
+      node === el.emptyDropzone || node === el.btnFileChange || node === el.btnDownload;
 
     document.addEventListener(
       'touchstart',
@@ -2275,6 +2327,15 @@
         if (e.touches.length > 1) {
           uiMultiTouch = true;
           uiTouchStart = null;
+          // 読込済みプレビュー以外での2本指開始は拡大抑止
+          const inLoadedPreview =
+            Boolean(state.lastMeta) &&
+            e.target &&
+            e.target.nodeType === 1 &&
+            Boolean(e.target.closest('#canvas-stage'));
+          if (!inLoadedPreview && e.cancelable) {
+            e.preventDefault();
+          }
           return;
         }
         uiMultiTouch = false;
@@ -2282,7 +2343,7 @@
         const t = e.touches[0];
         uiTouchStart = { x: t.clientX, y: t.clientY };
       },
-      { passive: true }
+      { passive: false }
     );
 
     document.addEventListener(
@@ -2300,7 +2361,8 @@
     document.addEventListener(
       'touchend',
       (e) => {
-        const wasSingleTap = !uiMultiTouch && !uiTouchMoved && e.touches.length === 0 && e.changedTouches.length === 1;
+        const wasSingleTap =
+          !uiMultiTouch && !uiTouchMoved && e.touches.length === 0 && e.changedTouches.length === 1;
         uiTouchStart = null;
         uiTouchMoved = false;
         if (e.touches.length === 0) uiMultiTouch = false;
@@ -2309,36 +2371,70 @@
         const target = e.target;
         if (!target || target.nodeType !== 1) return;
 
-        // テキスト入力欄やカラーマップ・レンジスライダー・キャンバス本体はネイティブ／専用ハンドラへ委ねる
+        // テキスト入力欄やカラーマップ・レンジスライダーはネイティブ／専用ハンドラへ委ねる
         if (
           isEditableInput(target) ||
           target.closest('input[type="range"], #palette-sv, #palette-hue')
         ) {
           return;
         }
-        const inCanvasStage = Boolean(target.closest('#canvas-stage'));
-        if (inCanvasStage) return;
 
         const now = performance.now();
-        const isRapidTap = now - lastUiTouchEnd <= 450;
-        lastUiTouchEnd = now;
+        const touch = e.changedTouches[0];
 
-        if (!isRapidTap) return;
-
-        // iOS Safari のダブルタップ拡大を OS レベルでキャンセル
-        if (e.cancelable) {
-          e.preventDefault();
+        // プレビューキャンバス上のダブルタップ処理（画像読込済みのみ画像拡大トグル、未読込時は拡大不可）
+        if (target.closest('#canvas-stage')) {
+          if (isEditableInput(document.activeElement)) {
+            lastStageTapTime = 0;
+            lastStageTapPos = null;
+            return;
+          }
+          const isStageDoubleTap =
+            state.lastMeta &&
+            lastStageTapPos &&
+            now - lastStageTapTime <= 380 &&
+            Math.hypot(touch.clientX - lastStageTapPos.x, touch.clientY - lastStageTapPos.y) <= 44;
+          if (isStageDoubleTap) {
+            if (e.cancelable) e.preventDefault();
+            lastStageTapTime = 0;
+            lastStageTapPos = null;
+            if (state.zoomMode === 'fit' && isViewNearCenter()) {
+              clearScrollMomentumLock();
+              const fitScale = computeFitScale();
+              setManualZoom(fitScale < 0.95 ? 1 : 2, touch.clientX, touch.clientY);
+            } else {
+              fitAndStopScrollMomentum();
+            }
+          } else {
+            lastStageTapTime = now;
+            lastStageTapPos = { x: touch.clientX, y: touch.clientY };
+          }
+          return;
         }
 
-        // pointerdown で既に処理済みの専用ボタン（元画像・画面に合わせる）は二重発火させない
         const clickable = target.closest('button, [role="button"]');
-        if (
-          clickable &&
-          !clickable.disabled &&
-          clickable !== el.btnCompare &&
-          clickable !== el.zoomFit
-        ) {
-          clickable.click();
+        const isRapidTap = now - lastAnyTouchEnd <= 500;
+        lastAnyTouchEnd = now;
+
+        // 一般UIボタンは毎タップで preventDefault + 即時 click（iOS Safari のダブルタップ拡大を根元から遮断）
+        if (clickable && !isNativeSheetTrigger(clickable)) {
+          if (e.cancelable) e.preventDefault();
+          if (
+            !clickable.disabled &&
+            clickable !== el.btnCompare &&
+            clickable !== el.zoomFit
+          ) {
+            clickable.click();
+          }
+          return;
+        }
+
+        // OSシート起動ボタン・背景領域の連続タップ拡大を抑止
+        if (isRapidTap) {
+          if (e.cancelable) e.preventDefault();
+          if (clickable && !clickable.disabled) {
+            clickable.click();
+          }
         }
       },
       { passive: false }
