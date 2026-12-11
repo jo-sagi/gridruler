@@ -1445,22 +1445,36 @@
     return window.innerHeight;
   }
 
-  function getMobileSafeVisibleBottom(containerRect) {
+  function getMobileSafeVisibleHeight(explicitVvH) {
     const vv = window.visualViewport;
     const winH = window.innerHeight;
     const vvScale = vv && vv.scale > 0 ? vv.scale : 1;
-    const vvH = vv && vv.height > 0 ? Math.round(vv.height * vvScale) : winH;
-    const vvTop = vv && vvScale <= 1.05 ? Math.max(0, Math.round(vv.offsetTop || 0)) : 0;
+    const vvH =
+      typeof explicitVvH === 'number' && explicitVvH > 0
+        ? explicitVvH
+        : vv && vv.height > 0
+        ? Math.round(vv.height * vvScale)
+        : winH;
 
-    // キーボード実高さを基準にしつつ、iOS 26 Safari のフローティング URL ピル・アクセサリバー分も確実に避ける
     const shrunk = winH - vvH >= 100;
-    const overlayReserve = isIosLikeDevice() ? (shrunk ? 48 : 96) : 16;
-    const estVisibleH = shrunk ? vvH - overlayReserve : Math.round(winH * 0.44) - 24;
-    const safeBottom = Math.min(
-      containerRect.bottom - 12,
-      vvTop + Math.max(120, estVisibleH)
-    );
-    return Math.max(containerRect.top + 76, safeBottom);
+    if (isIosLikeDevice()) {
+      // iOS 26 Safari の URL ピル（画面上端から約 46〜47% 位置）の少し上を安全下端とする
+      const urlClearCeiling = Math.round(winH * 0.445);
+      if (shrunk) {
+        return Math.max(180, Math.min(vvH - 14, urlClearCeiling));
+      }
+      return Math.max(180, urlClearCeiling);
+    }
+    return shrunk ? Math.max(180, vvH - 12) : Math.max(180, Math.round(winH * 0.48));
+  }
+
+  function getMobileSafeVisibleBottom(containerRect) {
+    const vv = window.visualViewport;
+    const vvScale = vv && vv.scale > 0 ? vv.scale : 1;
+    const vvTop = vv && vvScale <= 1.05 ? Math.max(0, Math.round(vv.offsetTop || 0)) : 0;
+    const safeH = getMobileSafeVisibleHeight();
+    const safeBottom = Math.min(containerRect.bottom - 10, vvTop + safeH);
+    return Math.max(containerRect.top + 68, safeBottom);
   }
 
   function scrollFocusedInputIntoInspector(target) {
@@ -1472,22 +1486,18 @@
     if (containerRect.height <= 0) return;
     const anchorRect = anchor.getBoundingClientRect();
     const targetRect = target.getBoundingClientRect();
-    const topPad = 12;
+    const topPad = 8;
     const safeBottom = getMobileSafeVisibleBottom(containerRect);
 
+    // 入力欄（および見出し）が上にはみ出している場合は上端へ戻す
     if (anchorRect.top < containerRect.top + topPad) {
       el.inspectorScroll.scrollTop -= containerRect.top + topPad - anchorRect.top;
       return;
     }
 
+    // URL ピル／キーボードより下に潜っている場合は、URL ピルの少し上（safeBottom）へぴったり収める
     if (targetRect.bottom > safeBottom) {
-      const targetAnchorTop = containerRect.top + topPad;
-      const deltaToTop = anchorRect.top - targetAnchorTop;
-      const deltaToSafeBottom = targetRect.bottom - safeBottom;
-      const anchorFitsInSafe = anchorRect.height <= safeBottom - targetAnchorTop;
-      const scrollDelta = anchorFitsInSafe
-        ? Math.max(deltaToSafeBottom, Math.min(deltaToTop, deltaToSafeBottom + 28))
-        : deltaToSafeBottom;
+      const scrollDelta = targetRect.bottom - safeBottom;
       if (scrollDelta > 0) {
         el.inspectorScroll.scrollTop += scrollDelta;
       }
@@ -1686,7 +1696,7 @@
     }
 
     // プレビュー高さ・キャンバス再配置は状態切替・回転・大幅変化の確定時のみ実施（アニメーション中の震え防止）
-    const kbStageBasisH = Math.min(vvH, Math.round(winH * 0.48));
+    const kbStageBasisH = getMobileSafeVisibleHeight(unzoomedVvH);
     if (kbChanged || widthChanged || opts.forceStage) {
       clearTimeout(mobileViewport.stageSettleTimer);
       updateMobileStageAndCanvas(
@@ -1699,7 +1709,7 @@
         if (!isMobileLayout() || !mobileViewport.kbOpen || !isEditableInput(document.activeElement)) {
           return;
         }
-        const settledBasis = Math.min(getEffectiveViewportHeight(), Math.round(window.innerHeight * 0.48));
+        const settledBasis = getMobileSafeVisibleHeight();
         if (Math.abs(mobileViewport.stageVvHeight - settledBasis) >= 32) {
           updateMobileStageAndCanvas(settledBasis);
           scrollFocusedInputIntoInspector(document.activeElement);
@@ -1747,28 +1757,29 @@
       typeof opts.availHeight === 'number' && opts.availHeight > 0
         ? opts.availHeight
         : mobileViewport.kbOpen
-        ? mobileViewport.stageVvHeight || Math.min(getEffectiveViewportHeight(), Math.round(winH * 0.48))
+        ? mobileViewport.stageVvHeight || getMobileSafeVisibleHeight()
         : mobileViewport.restHeight || winH;
     const cw = el.previewCanvas.width;
     const ch = el.previewCanvas.height;
 
     if (mobileViewport.kbOpen) {
-      const kbAvailH = Math.min(rawAvailH, Math.round(winH * 0.48));
-      mobileViewport.stageVvHeight = kbAvailH;
-      const minInspectorH = kbAvailH < 300 ? 120 : 165;
+      const safeVisibleH = rawAvailH;
+      mobileViewport.stageVvHeight = safeVisibleH;
+      // URL ピル直上に「入力欄＋見出し」がゆったり収まる帯（約 114px）だけ残し、残りをプレビューへ配分
+      const minInspectorH = safeVisibleH < 280 ? 94 : 114;
       const maxKbH = Math.max(
-        96,
-        Math.min(162, Math.round(kbAvailH * 0.45), kbAvailH - minInspectorH)
+        104,
+        Math.min(Math.round(safeVisibleH * 0.68), safeVisibleH - minInspectorH)
       );
       if (!state.lastMeta || !cw || !ch) {
-        el.stageViewport.style.height = `${Math.min(120, maxKbH)}px`;
+        el.stageViewport.style.height = `${Math.min(136, maxKbH)}px`;
         return;
       }
       const viewportW = el.stageViewport.clientWidth || window.innerWidth;
       const availW = Math.max(120, viewportW - 20);
       const idealImgH = (availW * ch) / cw;
       const padY = 40; // 上32px + 下8px
-      const minKbH = Math.min(108, maxKbH);
+      const minKbH = Math.min(120, maxKbH);
       const targetH = Math.max(minKbH, Math.min(maxKbH, Math.ceil(idealImgH + padY)));
       // キーボード表示中の文字入力による微細な再描画ではプレビュー枠の高さを揺らさない
       const currentH = parseFloat(el.stageViewport.style.height);
