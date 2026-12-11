@@ -223,6 +223,8 @@
     return 'dark';
   }
 
+  let themeOrbitTimer = null;
+
   function applyTheme(theme, persist) {
     const normalized = theme === 'dark' ? 'dark' : 'light';
     const root = document.documentElement;
@@ -235,6 +237,15 @@
       const nextLabel = normalized === 'dark' ? 'ライトモードに切替' : 'ダークモードに切替';
       el.btnTheme.title = nextLabel;
       el.btnTheme.setAttribute('aria-label', nextLabel);
+      if (persist) {
+        clearTimeout(themeOrbitTimer);
+        el.btnTheme.classList.remove('is-orbit-to-light', 'is-orbit-to-dark');
+        void el.btnTheme.offsetWidth;
+        el.btnTheme.classList.add(normalized === 'light' ? 'is-orbit-to-light' : 'is-orbit-to-dark');
+        themeOrbitTimer = setTimeout(() => {
+          el.btnTheme.classList.remove('is-orbit-to-light', 'is-orbit-to-dark');
+        }, 560);
+      }
     }
     if (persist) {
       try {
