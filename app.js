@@ -10,7 +10,10 @@
   const PDFJS_CDN_BASE = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174';
   const HEIC_SCRIPT_URL = 'https://cdn.jsdelivr.net/npm/heic-to@1/dist/iife/heic-to.js';
   const SAMPLE_CAPTION = '星の降る街［380 cm × 720 cm］';
+  const PREVIEW_MAX_DIM_MOBILE = 1600;
+  const PREVIEW_MAX_DIM_DESKTOP = 2400;
   let heicLoaderPromise = null;
+  let pdfLoaderPromise = null;
 
   const DEFAULT_SETTINGS = {
     mode: 'count',        // 'count' | 'step'
@@ -35,6 +38,8 @@
     imageSource: null,    // HTMLCanvasElement | ImageBitmap | HTMLImageElement
     imageWidth: 0,
     imageHeight: 0,
+    previewSource: null,  // プレビュー描画用の軽量ソース（元画像が大きい場合のみ縮小キャッシュ）
+    previewRenderScale: 1,
 
     // PDF 関連
     pdfDoc: null,
@@ -71,6 +76,7 @@
 
   // DOM 要素参照
   const el = {
+    appShell: document.querySelector('.app-shell'),
     fileInput: document.getElementById('file-input'),
     btnTopbarSample: document.getElementById('btn-topbar-sample'),
     stageFileGroup: document.getElementById('stage-file-group'),
@@ -156,14 +162,47 @@
 
   let settings = loadSettings();
   let toastTimer = null;
+  let saveSettingsTimer = null;
+
+  // スウォッチの正規化済みHEXを初期化時に1回だけキャッシュ（ドラッグ毎の parseColor 回避）
+  const swatchEntries = el.swatchBtns.map((btn) => {
+    let hex = '';
+    try {
+      hex = GridEngine.parseColor(btn.dataset.color).hex.toLowerCase();
+    } catch (_) {}
+    return { btn, hex };
+  });
+
+  // プレビューステージのレイアウト計測キャッシュ（スクロール／ズーム時の強制リフロー防止）
+  const stageCache = {
+    fitScale: 1,
+    restLeft: 0,
+    restTop: 0,
+    padX: 0,
+    padY: 0,
+    dispW: 0,
+    dispH: 0,
+    canScroll: false,
+    lastShowFit: null,
+    lastPannable: null,
+    scrollRafId: 0,
+  };
 
   const mobileViewport = {
     restHeight: 0,
     lastWidth: 0,
     kbOpen: false,
-    lastVvHeight: 0,
-    blurTimer: null,
-    focusTimers: [],
+    usesVisualViewportOnly: false,
+    stageVvHeight: 0,
+    appliedHeight: '',
+    appliedTransform: '',
+    rafId: 0,
+    pendingScrollInput: false,
+    pendingForceStage: false,
+    stageSettleTimer: null,
+    focusFallbackTimer: null,
+    blurCheckTimer: null,
+    postCloseResetTimer: null,
   };
 
   const scrollLock = {
@@ -224,13 +263,24 @@
     }
   }
 
-  function saveSettings() {
+  function flushSaveSettings() {
+    clearTimeout(saveSettingsTimer);
+    saveSettingsTimer = null;
     try {
       const toSave = { ...settings, text: '', lineWidth: '', textSize: '', dpi: '' };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(toSave));
     } catch (_) {
       // プライベートブラウザ等で書き込めなくても無視
     }
+  }
+
+  function saveSettings(immediate) {
+    if (immediate) {
+      flushSaveSettings();
+      return;
+    }
+    clearTimeout(saveSettingsTimer);
+    saveSettingsTimer = setTimeout(flushSaveSettings, 300);
   }
 
   function formatPreciseInput(num) {
@@ -483,14 +533,11 @@
       el.colorCodeInput.value = hex;
     }
     syncPaletteUi(cr, cg, cb, preserveHue);
-    el.swatchBtns.forEach((btn) => {
-      try {
-        const sw = GridEngine.parseColor(btn.dataset.color);
-        btn.classList.toggle('is-active', sw.hex.toLowerCase() === hex.toLowerCase());
-      } catch (_) {
-        btn.classList.remove('is-active');
-      }
-    });
+    const lowerHex = hex.toLowerCase();
+    for (let i = 0; i < swatchEntries.length; i++) {
+      const entry = swatchEntries[i];
+      entry.btn.classList.toggle('is-active', entry.hex !== '' && entry.hex === lowerHex);
+    }
     saveSettings();
     scheduleRender(Boolean(immediate));
   }
@@ -503,16 +550,15 @@
         el.colorCodeInput.value = parsed.hex;
       }
       syncPaletteUi(parsed.r, parsed.g, parsed.b, false);
-      el.swatchBtns.forEach((btn) => {
-        try {
-          const sw = GridEngine.parseColor(btn.dataset.color);
-          btn.classList.toggle('is-active', sw.hex.toLowerCase() === parsed.hex.toLowerCase());
-        } catch (_) {
-          btn.classList.remove('is-active');
-        }
-      });
+      const lowerHex = parsed.hex.toLowerCase();
+      for (let i = 0; i < swatchEntries.length; i++) {
+        const entry = swatchEntries[i];
+        entry.btn.classList.toggle('is-active', entry.hex !== '' && entry.hex === lowerHex);
+      }
     } catch (_) {
-      el.swatchBtns.forEach((btn) => btn.classList.remove('is-active'));
+      for (let i = 0; i < swatchEntries.length; i++) {
+        swatchEntries[i].btn.classList.remove('is-active');
+      }
     }
   }
 
@@ -651,11 +697,59 @@
     }
   }
 
+  function releasePreviewSource() {
+    if (
+      state.previewSource &&
+      state.previewSource !== state.imageSource &&
+      state.previewSource instanceof HTMLCanvasElement
+    ) {
+      state.previewSource.width = 0;
+      state.previewSource.height = 0;
+    }
+    state.previewSource = null;
+    state.previewRenderScale = 1;
+  }
+
+  function buildPreviewSource(source, w, h) {
+    releasePreviewSource();
+    if (!source || !w || !h) return;
+    const maxDim = isMobileLayout() ? PREVIEW_MAX_DIM_MOBILE : PREVIEW_MAX_DIM_DESKTOP;
+    const longest = Math.max(w, h);
+    if (longest <= maxDim) {
+      state.previewSource = source;
+      state.previewRenderScale = 1;
+      return;
+    }
+    const scale = maxDim / longest;
+    const pw = Math.max(1, Math.round(w * scale));
+    const ph = Math.max(1, Math.round(h * scale));
+    const pc = document.createElement('canvas');
+    pc.width = pw;
+    pc.height = ph;
+    const pctx = pc.getContext('2d', { alpha: false });
+    if (!pctx) {
+      state.previewSource = source;
+      state.previewRenderScale = 1;
+      return;
+    }
+    pctx.fillStyle = '#ffffff';
+    pctx.fillRect(0, 0, pw, ph);
+    pctx.imageSmoothingEnabled = true;
+    pctx.imageSmoothingQuality = 'high';
+    pctx.drawImage(source, 0, 0, pw, ph);
+    state.previewSource = pc;
+    state.previewRenderScale = scale;
+  }
+
   function releaseCurrentSource() {
+    releasePreviewSource();
     if (state.imageSource && typeof state.imageSource.close === 'function') {
       try {
         state.imageSource.close();
       } catch (_) {}
+    } else if (state.imageSource instanceof HTMLCanvasElement) {
+      state.imageSource.width = 0;
+      state.imageSource.height = 0;
     }
     state.imageSource = null;
     if (state.pdfDoc) {
@@ -677,17 +771,18 @@
     if (state.compareRenderedKey === state.compareSourceKey && el.compareCanvas.width > 0) {
       return;
     }
-    const maxDim = 2048;
+    const drawSrc = state.previewSource || state.imageSource;
+    const maxDim = isMobileLayout() ? PREVIEW_MAX_DIM_MOBILE : 2048;
     const scale = Math.min(1, maxDim / Math.max(state.imageWidth, state.imageHeight));
     const cw = Math.max(1, Math.round(state.imageWidth * scale));
     const ch = Math.max(1, Math.round(state.imageHeight * scale));
-    el.compareCanvas.width = cw;
-    el.compareCanvas.height = ch;
+    if (el.compareCanvas.width !== cw) el.compareCanvas.width = cw;
+    if (el.compareCanvas.height !== ch) el.compareCanvas.height = ch;
     const ctx = el.compareCanvas.getContext('2d', { alpha: false });
     if (!ctx) return;
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, cw, ch);
-    ctx.drawImage(state.imageSource, 0, 0, cw, ch);
+    ctx.drawImage(drawSrc, 0, 0, cw, ch);
     state.compareRenderedKey = state.compareSourceKey;
   }
 
@@ -779,6 +874,37 @@
     return Array.isArray(converted) ? converted[0] : converted;
   }
 
+  function loadPdfJs() {
+    if (typeof window.pdfjsLib !== 'undefined') {
+      return Promise.resolve(window.pdfjsLib);
+    }
+    if (pdfLoaderPromise) return pdfLoaderPromise;
+
+    pdfLoaderPromise = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = `${PDFJS_CDN_BASE}/build/pdf.min.js`;
+      script.async = true;
+      script.onload = () => {
+        if (typeof window.pdfjsLib !== 'undefined') {
+          resolve(window.pdfjsLib);
+        } else {
+          pdfLoaderPromise = null;
+          reject(new Error('PDF読み込みライブラリ（PDF.js）の初期化に失敗しました。'));
+        }
+      };
+      script.onerror = () => {
+        pdfLoaderPromise = null;
+        reject(
+          new Error(
+            'PDF読み込みライブラリ（PDF.js）を読み込めませんでした。インターネット接続を確認して再度お試しください。'
+          )
+        );
+      };
+      document.head.appendChild(script);
+    });
+    return pdfLoaderPromise;
+  }
+
   function resetPerImageManualOverrides() {
     settings.lineWidth = '';
     settings.textSize = '';
@@ -808,6 +934,14 @@
 
     el.canvasStage.classList.add('is-hidden');
     el.emptyState.classList.remove('is-hidden');
+    el.previewCanvas.width = 0;
+    el.previewCanvas.height = 0;
+    el.previewCanvas.style.width = '';
+    el.previewCanvas.style.height = '';
+    stageCache.dispW = 0;
+    stageCache.dispH = 0;
+    stageCache.lastShowFit = false;
+    stageCache.lastPannable = false;
     el.zoomToolbar.classList.remove('is-visible');
     el.zoomToolbar.setAttribute('aria-hidden', 'true');
     el.zoomFit.tabIndex = -1;
@@ -903,6 +1037,7 @@
       state.imageSource = decoded.source;
       state.imageWidth = decoded.w;
       state.imageHeight = decoded.h;
+      buildPreviewSource(decoded.source, decoded.w, decoded.h);
       state.compareSourceKey = `img:${Date.now()}:${decoded.w}x${decoded.h}`;
       state.outputNameEdited = false;
 
@@ -935,16 +1070,12 @@
   }
 
   async function loadPdfFile(file) {
-    if (typeof window.pdfjsLib === 'undefined') {
-      setError('PDF読み込みライブラリ（PDF.js）を読み込めませんでした。インターネット接続を確認してページを再読み込みしてください。');
-      return;
-    }
-
     setLoading(true, 'PDFを読み込み中...');
     try {
-      window.pdfjsLib.GlobalWorkerOptions.workerSrc = `${PDFJS_CDN_BASE}/build/pdf.worker.min.js`;
+      const pdfjsLib = await loadPdfJs();
+      pdfjsLib.GlobalWorkerOptions.workerSrc = `${PDFJS_CDN_BASE}/build/pdf.worker.min.js`;
       const buffer = await file.arrayBuffer();
-      const loadingTask = window.pdfjsLib.getDocument({
+      const loadingTask = pdfjsLib.getDocument({
         data: new Uint8Array(buffer),
         cMapUrl: `${PDFJS_CDN_BASE}/cmaps/`,
         cMapPacked: true,
@@ -1009,9 +1140,14 @@
 
       await page.render({ canvasContext: ctx, viewport }).promise;
 
+      if (state.imageSource instanceof HTMLCanvasElement && state.imageSource !== offscreen) {
+        state.imageSource.width = 0;
+        state.imageSource.height = 0;
+      }
       state.imageSource = offscreen;
       state.imageWidth = offscreen.width;
       state.imageHeight = offscreen.height;
+      buildPreviewSource(offscreen, offscreen.width, offscreen.height);
       state.pdfRenderedKey = key;
       state.compareSourceKey = `pdf:${key}`;
       state.compareRenderedKey = '';
@@ -1039,7 +1175,7 @@
     const c = document.createElement('canvas');
     c.width = w;
     c.height = h;
-    const ctx = c.getContext('2d');
+    const ctx = c.getContext('2d', { alpha: false });
     ctx.scale(scale, scale);
 
     // 夜空のグラデーション
@@ -1050,15 +1186,20 @@
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, baseW, baseH);
 
-    // 淡い月
-    ctx.save();
+    // 淡い月（重い shadowBlur の代わりに軽量な放射状グラデーションで光彩を描く）
+    const moonGlow = ctx.createRadialGradient(1116, 178, 48, 1116, 178, 132);
+    moonGlow.addColorStop(0, 'rgba(254, 249, 195, 0.45)');
+    moonGlow.addColorStop(0.45, 'rgba(254, 249, 195, 0.16)');
+    moonGlow.addColorStop(1, 'rgba(254, 249, 195, 0)');
+    ctx.fillStyle = moonGlow;
+    ctx.beginPath();
+    ctx.arc(1116, 178, 132, 0, Math.PI * 2);
+    ctx.fill();
+
     ctx.fillStyle = '#fef9c3';
-    ctx.shadowColor = 'rgba(254, 249, 195, 0.5)';
-    ctx.shadowBlur = 36 * scale;
     ctx.beginPath();
     ctx.arc(1116, 178, 54, 0, Math.PI * 2);
     ctx.fill();
-    ctx.restore();
 
     // 星々（決定論的配置）
     let seed = 42;
@@ -1123,6 +1264,7 @@
     state.imageSource = c;
     state.imageWidth = w;
     state.imageHeight = h;
+    buildPreviewSource(c, w, h);
     state.compareSourceKey = `sample:${Date.now()}`;
     state.outputNameEdited = false;
 
@@ -1164,12 +1306,27 @@
      格子描画・ステータス更新
      ======================================================================== */
 
+  function getCurrentRenderOptions() {
+    return {
+      mode: settings.mode,
+      countAxis: settings.countAxis,
+      count: settings.count,
+      sizeAxis: settings.sizeAxis,
+      step: settings.step,
+      totalSize: settings.totalSize,
+      color: settings.color,
+      text: settings.text,
+      lineWidth: settings.lineWidth,
+      textSize: settings.textSize,
+    };
+  }
+
   function scheduleRender(immediate) {
     clearTimeout(state.renderTimer);
     if (immediate) {
       renderNow();
     } else {
-      const delay = state.imageWidth * state.imageHeight > 8000000 ? 180 : 70;
+      const delay = state.previewRenderScale < 1 ? 45 : 55;
       state.renderTimer = setTimeout(() => renderNow(), delay);
     }
   }
@@ -1189,21 +1346,14 @@
         if (seq !== state.renderSeq) return;
       }
 
+      const previewSrc = state.previewSource || state.imageSource;
       const meta = GridEngine.renderGridToCanvas(
-        state.imageSource,
+        previewSrc,
         state.imageWidth,
         state.imageHeight,
         {
-          mode: settings.mode,
-          countAxis: settings.countAxis,
-          count: settings.count,
-          sizeAxis: settings.sizeAxis,
-          step: settings.step,
-          totalSize: settings.totalSize,
-          color: settings.color,
-          text: settings.text,
-          lineWidth: settings.lineWidth,
-          textSize: settings.textSize,
+          ...getCurrentRenderOptions(),
+          renderScale: state.previewRenderScale,
         },
         el.previewCanvas
       );
@@ -1218,7 +1368,7 @@
       updateOutputButtons(true);
       updateStatusAndHints(meta);
       positionCompareOverlay(meta);
-      syncMobileStageHeight();
+      syncMobileStageHeight({ fromRender: true });
       applyCanvasTransform();
     } catch (err) {
       if (seq !== state.renderSeq) return;
@@ -1288,33 +1438,101 @@
     }
     const anchor = target.closest('.field, .option-row, .rgb-row, .palette-bar') || target;
     const containerRect = el.inspectorScroll.getBoundingClientRect();
+    if (containerRect.height <= 0) return;
     const anchorRect = anchor.getBoundingClientRect();
     const targetRect = target.getBoundingClientRect();
     const pad = 10;
 
-    if (anchorRect.top < containerRect.top + pad) {
-      el.inspectorScroll.scrollTop -= containerRect.top + pad - anchorRect.top;
-    } else if (targetRect.bottom > containerRect.bottom - pad) {
-      el.inspectorScroll.scrollTop += targetRect.bottom - (containerRect.bottom - pad);
+    const anchorFits = anchorRect.height <= containerRect.height - pad * 2;
+    const topEdge = anchorFits ? anchorRect.top : targetRect.top;
+    const bottomEdge = targetRect.bottom;
+
+    if (topEdge < containerRect.top + pad) {
+      el.inspectorScroll.scrollTop -= containerRect.top + pad - topEdge;
+    } else if (bottomEdge > containerRect.bottom - pad) {
+      el.inspectorScroll.scrollTop += bottomEdge - (containerRect.bottom - pad);
+    }
+  }
+
+  function cancelMobileViewportTimers() {
+    if (mobileViewport.rafId) {
+      cancelAnimationFrame(mobileViewport.rafId);
+      mobileViewport.rafId = 0;
+    }
+    clearTimeout(mobileViewport.stageSettleTimer);
+    clearTimeout(mobileViewport.focusFallbackTimer);
+    clearTimeout(mobileViewport.blurCheckTimer);
+    clearTimeout(mobileViewport.postCloseResetTimer);
+    mobileViewport.pendingScrollInput = false;
+    mobileViewport.pendingForceStage = false;
+  }
+
+  function applyAppShellGeometry(heightCss, transformCss) {
+    if (!el.appShell) return;
+    if (mobileViewport.appliedHeight !== heightCss) {
+      mobileViewport.appliedHeight = heightCss;
+      el.appShell.style.height = heightCss;
+    }
+    if (mobileViewport.appliedTransform !== transformCss) {
+      mobileViewport.appliedTransform = transformCss;
+      el.appShell.style.transform = transformCss;
     }
   }
 
   function clearMobileViewportVars() {
+    cancelMobileViewportTimers();
     const root = document.documentElement;
     root.style.removeProperty('--vv-height');
     root.style.removeProperty('--vv-top');
     root.classList.remove('is-kb-open');
+    applyAppShellGeometry('', '');
     mobileViewport.kbOpen = false;
-    mobileViewport.lastVvHeight = 0;
+    mobileViewport.stageVvHeight = 0;
+  }
+
+  function updateMobileStageAndCanvas(availViewportH, wasCenteredBefore) {
+    const wasCentered =
+      typeof wasCenteredBefore === 'boolean' ? wasCenteredBefore : isViewNearCenter();
+    syncMobileStageHeight({ availHeight: availViewportH, force: true });
+    if (state.lastMeta) {
+      if (state.zoomMode === 'fit') {
+        if (wasCentered) state.needsRecenter = true;
+        applyCanvasTransform();
+      } else {
+        state.zoomScale = Math.max(computeFitScale() * 0.5, state.zoomScale);
+        applyCanvasTransform();
+      }
+    }
+  }
+
+  function scheduleMobileViewportSync(options) {
+    const opts = options || {};
+    if (opts.scrollInput) mobileViewport.pendingScrollInput = true;
+    if (opts.forceStage) mobileViewport.pendingForceStage = true;
+    if (mobileViewport.rafId) return;
+    mobileViewport.rafId = requestAnimationFrame(() => {
+      mobileViewport.rafId = 0;
+      const runOpts = {
+        scrollInput: mobileViewport.pendingScrollInput,
+        forceStage: mobileViewport.pendingForceStage,
+      };
+      mobileViewport.pendingScrollInput = false;
+      mobileViewport.pendingForceStage = false;
+      syncMobileViewport(runOpts);
+    });
   }
 
   function syncMobileViewport(options) {
     const opts = options || {};
     const root = document.documentElement;
     if (!isMobileLayout()) {
-      if (mobileViewport.kbOpen || root.style.getPropertyValue('--vv-height')) {
+      if (
+        mobileViewport.kbOpen ||
+        mobileViewport.appliedHeight ||
+        mobileViewport.appliedTransform
+      ) {
         clearMobileViewportVars();
-        syncMobileStageHeight();
+        syncMobileStageHeight({ force: true });
         if (state.lastMeta) {
           if (state.zoomMode === 'fit') applyCanvasTransform();
           else updatePannableState();
@@ -1326,84 +1544,145 @@
     const vv = window.visualViewport;
     const isPageZoomed = Boolean(vv && vv.scale && vv.scale > 1.05);
     const winW = window.innerWidth;
-    const vvH = !isPageZoomed && vv && vv.height > 0 ? Math.round(vv.height) : window.innerHeight;
-    const vvTop = !isPageZoomed && vv ? Math.max(0, Math.round(vv.offsetTop || 0)) : 0;
+    const winH = window.innerHeight;
+    const vvH = !isPageZoomed && vv && vv.height > 0 ? Math.round(vv.height) : winH;
+    const maxOffsetTop = Math.max(0, winH - vvH);
+    const rawVvTop = !isPageZoomed && vv ? Math.round(vv.offsetTop || 0) : 0;
+    const vvTop = Math.max(0, Math.min(rawVvTop, maxOffsetTop));
 
-    if (mobileViewport.lastWidth === 0 || Math.abs(winW - mobileViewport.lastWidth) > 40) {
+    const widthChanged =
+      mobileViewport.lastWidth === 0 || Math.abs(winW - mobileViewport.lastWidth) > 40;
+    if (widthChanged) {
       mobileViewport.lastWidth = winW;
-      mobileViewport.restHeight = Math.max(vvH, window.innerHeight);
+      mobileViewport.restHeight = Math.max(vvH, winH);
+    }
+
+    const iosLayoutGap = winH - vvH;
+    if (iosLayoutGap >= 100) {
+      mobileViewport.usesVisualViewportOnly = true;
     }
 
     const activeEl = document.activeElement;
     const inputFocused = isEditableInput(activeEl);
 
-    if (!inputFocused) {
-      mobileViewport.restHeight = Math.max(vvH, window.innerHeight);
+    // 通常高さの安全な更新（キーボード縮小途中の値で汚染しない）
+    if (!mobileViewport.kbOpen && !inputFocused && iosLayoutGap < 50) {
+      mobileViewport.restHeight = Math.max(vvH, winH);
     } else if (vvH > mobileViewport.restHeight) {
       mobileViewport.restHeight = vvH;
     }
 
-    const viewportShrunk =
-      mobileViewport.restHeight > 0 && vvH < mobileViewport.restHeight - 110;
-    const coarsePointer = Boolean(
-      window.matchMedia && window.matchMedia('(pointer: coarse)').matches
-    );
+    const restGap = Math.max(0, mobileViewport.restHeight - vvH);
+    const viewportClearlyShrunk = mobileViewport.usesVisualViewportOnly
+      ? iosLayoutGap >= 110
+      : iosLayoutGap >= 110 || restGap >= 120;
+    const viewportRestored = mobileViewport.usesVisualViewportOnly
+      ? iosLayoutGap < 50
+      : iosLayoutGap < 50 && restGap < 90;
 
-    let nextKbOpen = false;
-    if (inputFocused) {
-      if (viewportShrunk || (coarsePointer && vvH <= 500)) {
-        nextKbOpen = true;
-      } else if (opts.keepIfOpen && mobileViewport.kbOpen) {
+    // ヒステリシス付き kbOpen 状態遷移：
+    // 開く時は十分縮小してから、閉じる時はキーボードが実際に収納されてから 1 回だけ切り替える
+    let nextKbOpen = mobileViewport.kbOpen;
+    if (!mobileViewport.kbOpen) {
+      if (inputFocused && viewportClearlyShrunk) {
         nextKbOpen = true;
       }
+    } else if (viewportRestored) {
+      nextKbOpen = false;
     }
 
     const prevKbOpen = mobileViewport.kbOpen;
-    const prevVvHeight = mobileViewport.lastVvHeight;
+    const kbChanged = prevKbOpen !== nextKbOpen;
+    const wasCenteredBefore = kbChanged || widthChanged || opts.forceStage ? isViewNearCenter() : false;
     mobileViewport.kbOpen = nextKbOpen;
-    mobileViewport.lastVvHeight = vvH;
 
-    if (!isPageZoomed) {
-      root.style.setProperty('--vv-height', `${vvH}px`);
-      root.style.setProperty('--vv-top', `${vvTop}px`);
+    if (!nextKbOpen && !inputFocused && iosLayoutGap < 50) {
+      mobileViewport.restHeight = Math.max(vvH, winH);
     }
-    root.classList.toggle('is-kb-open', nextKbOpen);
 
-    const layoutChanged = prevKbOpen !== nextKbOpen || Math.abs(prevVvHeight - vvH) >= 4;
-    if (layoutChanged) {
-      const wasCentered = isViewNearCenter();
-      syncMobileStageHeight();
-      if (state.lastMeta) {
-        if (state.zoomMode === 'fit') {
-          if (wasCentered) state.needsRecenter = true;
-          applyCanvasTransform();
-        } else {
-          state.zoomScale = Math.max(computeFitScale() * 0.5, state.zoomScale);
-          applyCanvasTransform();
-        }
+    // .app-shell の位置・高さ同期：
+    // キーボード表示中のみ GPU translate3d + visualViewport 高さを使用し、収納時は CSS 100dvh へ戻す
+    if (!isPageZoomed) {
+      if (nextKbOpen || viewportClearlyShrunk) {
+        const nextHeight = `${vvH}px`;
+        const nextTransform = vvTop > 0 ? `translate3d(0, ${vvTop}px, 0)` : '';
+        applyAppShellGeometry(nextHeight, nextTransform);
+      } else {
+        applyAppShellGeometry('', '');
       }
     }
 
-    if (nextKbOpen && inputFocused && (layoutChanged || opts.scrollInput)) {
+    if (kbChanged) {
+      root.classList.toggle('is-kb-open', nextKbOpen);
+    }
+
+    // プレビュー高さ・キャンバス再配置は状態切替・回転・大幅変化の確定時のみ実施（アニメーション中の震え防止）
+    if (kbChanged || widthChanged || opts.forceStage) {
+      clearTimeout(mobileViewport.stageSettleTimer);
+      updateMobileStageAndCanvas(
+        nextKbOpen ? vvH : mobileViewport.restHeight,
+        wasCenteredBefore
+      );
+    } else if (nextKbOpen && inputFocused && Math.abs(mobileViewport.stageVvHeight - vvH) >= 40) {
+      clearTimeout(mobileViewport.stageSettleTimer);
+      mobileViewport.stageSettleTimer = setTimeout(() => {
+        if (!isMobileLayout() || !mobileViewport.kbOpen || !isEditableInput(document.activeElement)) {
+          return;
+        }
+        const settledH = getEffectiveViewportHeight();
+        if (Math.abs(mobileViewport.stageVvHeight - settledH) >= 32) {
+          updateMobileStageAndCanvas(settledH);
+          scrollFocusedInputIntoInspector(document.activeElement);
+        }
+      }, 150);
+    }
+
+    if (nextKbOpen && inputFocused && (kbChanged || opts.scrollInput)) {
       scrollFocusedInputIntoInspector(activeEl);
     }
 
-    if (prevKbOpen && !nextKbOpen && (window.scrollY !== 0 || window.scrollX !== 0)) {
-      window.scrollTo(0, 0);
+    // キーボード収納完了後、iOS Safari に残留したスクロールオフセットがあれば 1 回だけ静かに戻す
+    if (prevKbOpen && !nextKbOpen) {
+      clearTimeout(mobileViewport.postCloseResetTimer);
+      if (window.scrollY !== 0 || window.scrollX !== 0 || rawVvTop > 0) {
+        window.scrollTo(0, 0);
+      }
+      mobileViewport.postCloseResetTimer = setTimeout(() => {
+        if (!isMobileLayout() || mobileViewport.kbOpen || isEditableInput(document.activeElement)) {
+          return;
+        }
+        const curVv = window.visualViewport;
+        if (
+          window.scrollY !== 0 ||
+          window.scrollX !== 0 ||
+          (curVv && Math.round(curVv.offsetTop || 0) > 0)
+        ) {
+          window.scrollTo(0, 0);
+        }
+        applyAppShellGeometry('', '');
+      }, 180);
     }
   }
 
-  function syncMobileStageHeight() {
+  function syncMobileStageHeight(options) {
+    const opts = options || {};
     if (!isMobileLayout()) {
       el.stageViewport.style.height = '';
+      mobileViewport.stageVvHeight = 0;
       return;
     }
 
-    const availViewportH = getEffectiveViewportHeight();
+    const availViewportH =
+      typeof opts.availHeight === 'number' && opts.availHeight > 0
+        ? opts.availHeight
+        : mobileViewport.kbOpen
+        ? mobileViewport.stageVvHeight || getEffectiveViewportHeight()
+        : mobileViewport.restHeight || window.innerHeight;
     const cw = el.previewCanvas.width;
     const ch = el.previewCanvas.height;
 
     if (mobileViewport.kbOpen) {
+      mobileViewport.stageVvHeight = availViewportH;
       const minInspectorH = availViewportH < 300 ? 115 : 155;
       const maxKbH = Math.max(
         96,
@@ -1419,10 +1698,16 @@
       const padY = 40; // 上32px + 下8px
       const minKbH = Math.min(110, maxKbH);
       const targetH = Math.max(minKbH, Math.min(maxKbH, Math.ceil(idealImgH + padY)));
+      // キーボード表示中の文字入力による微細な再描画ではプレビュー枠の高さを揺らさない
+      const currentH = parseFloat(el.stageViewport.style.height);
+      if (opts.fromRender && !opts.force && Number.isFinite(currentH) && Math.abs(currentH - targetH) < 24) {
+        return;
+      }
       el.stageViewport.style.height = `${targetH}px`;
       return;
     }
 
+    mobileViewport.stageVvHeight = availViewportH;
     if (!state.lastMeta || !cw || !ch) {
       el.stageViewport.style.height = '';
       return;
@@ -1438,7 +1723,7 @@
     el.stageViewport.style.height = `${targetH}px`;
   }
 
-  function computeFitScale() {
+  function computeFitScale(stageW, stageH) {
     const cw = el.previewCanvas.width;
     const ch = el.previewCanvas.height;
     if (!cw || !ch) return 1;
@@ -1447,8 +1732,10 @@
     const isKbOpen = isMobile && mobileViewport.kbOpen;
     const padX = isKbOpen ? 20 : isMobile ? 24 : 64;
     const padY = isKbOpen ? 40 : isMobile ? 54 : 116;
-    const availW = Math.max(40, el.canvasStage.clientWidth - padX);
-    const availH = Math.max(40, el.canvasStage.clientHeight - padY);
+    const clientW = typeof stageW === 'number' ? stageW : el.canvasStage.clientWidth;
+    const clientH = typeof stageH === 'number' ? stageH : el.canvasStage.clientHeight;
+    const availW = Math.max(40, clientW - padX);
+    const availH = Math.max(40, clientH - padY);
     return Math.min(availW / cw, availH / ch, 1);
   }
 
@@ -1521,12 +1808,30 @@
     updateFitButtonVisibility();
   }
 
+  function computeRestingCenterFromMetrics(dispW, dispH, padX, padY, stageW, stageH) {
+    const scrollW = dispW + padX * 2;
+    const scrollH = dispH + padY * 2;
+    const maxScrollLeft = Math.max(0, scrollW - stageW);
+    const maxScrollTop = Math.max(0, scrollH - stageH);
+    const isMobile = isMobileLayout();
+    const isKbOpen = isMobile && mobileViewport.kbOpen;
+    // 上下の操作UIと重なりにくい光学的中央オフセット（モバイルは元画像ボタン分の下余白補正）
+    const offsetY = isKbOpen ? -12 : isMobile ? -13 : 10;
+    return {
+      left: Math.round(maxScrollLeft / 2),
+      top: Math.max(0, Math.min(maxScrollTop, Math.round(maxScrollTop / 2 + offsetY))),
+      canScroll: scrollW > stageW + 1 || scrollH > stageH + 1,
+    };
+  }
+
   function getRestingScrollCenter() {
+    if (stageCache.dispW > 0 && stageCache.dispH > 0) {
+      return { left: stageCache.restLeft, top: stageCache.restTop };
+    }
     const maxScrollLeft = Math.max(0, el.canvasStage.scrollWidth - el.canvasStage.clientWidth);
     const maxScrollTop = Math.max(0, el.canvasStage.scrollHeight - el.canvasStage.clientHeight);
     const isMobile = isMobileLayout();
     const isKbOpen = isMobile && mobileViewport.kbOpen;
-    // 上下の操作UIと重なりにくい光学的中央オフセット（モバイルは元画像ボタン分の下余白補正）
     const offsetY = isKbOpen ? -12 : isMobile ? -13 : 10;
     return {
       left: Math.round(maxScrollLeft / 2),
@@ -1544,26 +1849,38 @@
 
   function updateFitButtonVisibility() {
     if (!state.lastMeta) {
-      el.zoomToolbar.classList.remove('is-visible');
-      el.zoomToolbar.setAttribute('aria-hidden', 'true');
-      el.zoomFit.tabIndex = -1;
+      if (stageCache.lastShowFit !== false) {
+        stageCache.lastShowFit = false;
+        el.zoomToolbar.classList.remove('is-visible');
+        el.zoomToolbar.setAttribute('aria-hidden', 'true');
+        el.zoomFit.tabIndex = -1;
+      }
       return;
     }
-    const fitScale = computeFitScale();
+    const fitScale = stageCache.dispW > 0 ? stageCache.fitScale : computeFitScale();
     const isScaleChanged =
       state.zoomMode === 'manual' && Math.abs(state.zoomScale - fitScale) > fitScale * 0.01;
     const isPannedAway = !isViewNearCenter();
     const showFit = isScaleChanged || isPannedAway;
-    el.zoomToolbar.classList.toggle('is-visible', showFit);
-    el.zoomToolbar.setAttribute('aria-hidden', String(!showFit));
-    el.zoomFit.tabIndex = showFit ? 0 : -1;
+    if (stageCache.lastShowFit !== showFit) {
+      stageCache.lastShowFit = showFit;
+      el.zoomToolbar.classList.toggle('is-visible', showFit);
+      el.zoomToolbar.setAttribute('aria-hidden', String(!showFit));
+      el.zoomFit.tabIndex = showFit ? 0 : -1;
+    }
   }
 
-  function updatePannableState() {
+  function updatePannableState(knownCanScroll) {
     const canScroll =
-      el.canvasStage.scrollWidth > el.canvasStage.clientWidth + 1 ||
-      el.canvasStage.scrollHeight > el.canvasStage.clientHeight + 1;
-    el.canvasStage.classList.toggle('is-pannable', canScroll);
+      typeof knownCanScroll === 'boolean'
+        ? knownCanScroll
+        : el.canvasStage.scrollWidth > el.canvasStage.clientWidth + 1 ||
+          el.canvasStage.scrollHeight > el.canvasStage.clientHeight + 1;
+    stageCache.canScroll = canScroll;
+    if (stageCache.lastPannable !== canScroll) {
+      stageCache.lastPannable = canScroll;
+      el.canvasStage.classList.toggle('is-pannable', canScroll);
+    }
   }
 
   function applyCanvasTransform(anchorClientX, anchorClientY) {
@@ -1571,7 +1888,10 @@
     const ch = el.previewCanvas.height;
     if (!cw || !ch) return;
 
-    const fitScale = computeFitScale();
+    // 読み取りフェーズ（DOM 書き込み前に必要なサイズ情報を一括取得して強制リフローを回避）
+    const stageW = el.canvasStage.clientWidth;
+    const stageH = el.canvasStage.clientHeight;
+    const fitScale = computeFitScale(stageW, stageH);
     const minScale = fitScale * 0.5;
     if (state.zoomMode === 'manual') {
       state.zoomScale = Math.max(minScale, Math.min(8, state.zoomScale));
@@ -1587,11 +1907,21 @@
 
     let ratioX = 0.5;
     let ratioY = 0.5;
+    let anchorInStageX = stageW / 2;
+    let anchorInStageY = stageH / 2;
     if (hasAnchor) {
-      const prevRect = el.previewCanvas.getBoundingClientRect();
-      if (prevRect.width > 0 && prevRect.height > 0) {
-        ratioX = (anchorClientX - prevRect.left) / prevRect.width;
-        ratioY = (anchorClientY - prevRect.top) / prevRect.height;
+      const stageRect = el.canvasStage.getBoundingClientRect();
+      anchorInStageX = anchorClientX - stageRect.left;
+      anchorInStageY = anchorClientY - stageRect.top;
+      if (stageCache.dispW > 0 && stageCache.dispH > 0 && stageCache.padX > 0 && stageCache.padY > 0) {
+        ratioX = (el.canvasStage.scrollLeft + anchorInStageX - stageCache.padX) / stageCache.dispW;
+        ratioY = (el.canvasStage.scrollTop + anchorInStageY - stageCache.padY) / stageCache.dispH;
+      } else {
+        const prevRect = el.previewCanvas.getBoundingClientRect();
+        if (prevRect.width > 0 && prevRect.height > 0) {
+          ratioX = (anchorClientX - prevRect.left) / prevRect.width;
+          ratioY = (anchorClientY - prevRect.top) / prevRect.height;
+        }
       }
     }
 
@@ -1601,33 +1931,44 @@
     const shouldRecenter =
       state.zoomMode === 'fit' && (state.needsRecenter || (!hasAnchor && isViewNearCenter()));
 
-    // 画像の四辺・四隅をプレビュー中央まで移動できるよう、上下左右にビューポート半分の余白を確保
-    if (el.canvasScrollInner) {
-      const padX = Math.max(32, Math.ceil(el.canvasStage.clientWidth / 2));
-      const padY = Math.max(32, Math.ceil(el.canvasStage.clientHeight / 2));
-      el.canvasScrollInner.style.padding = `${padY}px ${padX}px`;
-    }
-
+    const padX = Math.max(32, Math.ceil(stageW / 2));
+    const padY = Math.max(32, Math.ceil(stageH / 2));
     const displayW = Math.max(1, Math.round(cw * scale));
     const displayH = Math.max(1, Math.round(ch * scale));
-    el.previewCanvas.style.width = `${displayW}px`;
-    el.previewCanvas.style.height = `${displayH}px`;
+
+    // 書き込みフェーズ（値が変わったスタイルだけ更新）
+    if (el.canvasScrollInner && (stageCache.padX !== padX || stageCache.padY !== padY)) {
+      el.canvasScrollInner.style.padding = `${padY}px ${padX}px`;
+    }
+    if (stageCache.dispW !== displayW) {
+      el.previewCanvas.style.width = `${displayW}px`;
+    }
+    if (stageCache.dispH !== displayH) {
+      el.previewCanvas.style.height = `${displayH}px`;
+    }
+
+    const metrics = computeRestingCenterFromMetrics(displayW, displayH, padX, padY, stageW, stageH);
+    stageCache.fitScale = fitScale;
+    stageCache.restLeft = metrics.left;
+    stageCache.restTop = metrics.top;
+    stageCache.padX = padX;
+    stageCache.padY = padY;
+    stageCache.dispW = displayW;
+    stageCache.dispH = displayH;
 
     if (shouldRecenter) {
-      const rest = getRestingScrollCenter();
-      el.canvasStage.scrollLeft = rest.left;
-      el.canvasStage.scrollTop = rest.top;
+      el.canvasStage.scrollLeft = metrics.left;
+      el.canvasStage.scrollTop = metrics.top;
       state.needsRecenter = false;
     } else if (hasAnchor) {
-      const nextRect = el.previewCanvas.getBoundingClientRect();
-      const nextPointX = nextRect.left + ratioX * nextRect.width;
-      const nextPointY = nextRect.top + ratioY * nextRect.height;
-      el.canvasStage.scrollLeft += nextPointX - anchorClientX;
-      el.canvasStage.scrollTop += nextPointY - anchorClientY;
+      const nextScrollLeft = padX + ratioX * displayW - anchorInStageX;
+      const nextScrollTop = padY + ratioY * displayH - anchorInStageY;
+      el.canvasStage.scrollLeft = Math.max(0, nextScrollLeft);
+      el.canvasStage.scrollTop = Math.max(0, nextScrollTop);
     }
 
     updateFitButtonVisibility();
-    updatePannableState();
+    updatePannableState(metrics.canScroll);
   }
 
   function getStageCenterPoint() {
@@ -1639,7 +1980,7 @@
   }
 
   function setManualZoom(nextScale, anchorClientX, anchorClientY) {
-    const fitScale = computeFitScale();
+    const fitScale = stageCache.dispW > 0 ? stageCache.fitScale : computeFitScale();
     const minScale = fitScale * 0.5;
     const clamped = Math.max(minScale, Math.min(8, nextScale));
     if (Math.abs(clamped - fitScale) <= fitScale * 0.01) {
@@ -1649,27 +1990,57 @@
     }
     state.zoomMode = 'manual';
     state.zoomScale = clamped;
-    const center = getStageCenterPoint();
-    applyCanvasTransform(
-      typeof anchorClientX === 'number' ? anchorClientX : center.x,
-      typeof anchorClientY === 'number' ? anchorClientY : center.y
-    );
+    if (typeof anchorClientX === 'number' && typeof anchorClientY === 'number') {
+      applyCanvasTransform(anchorClientX, anchorClientY);
+    } else {
+      const center = getStageCenterPoint();
+      applyCanvasTransform(center.x, center.y);
+    }
   }
 
   /* ========================================================================
-     PNG ダウンロード・クリップボードコピー
+     PNG ダウンロード・クリップボードコピー（出力時のみ元解像度で書き出し）
      ======================================================================== */
 
-  function canvasToPngBlob() {
+  function canvasToBlobAsync(canvasEl) {
     return new Promise((resolve, reject) => {
-      el.previewCanvas.toBlob((blob) => {
+      canvasEl.toBlob((blob) => {
         if (blob) resolve(blob);
         else reject(new Error('PNGの書き出しに失敗しました。画像サイズが大きすぎる可能性があります。'));
       }, 'image/png');
     });
   }
 
+  async function exportFullResPngBlob() {
+    if (!state.imageSource || !state.lastMeta) {
+      throw new Error('書き出せる画像がありません。');
+    }
+    // プレビューがすでに元解像度そのままなら直接書き出す
+    if (state.previewRenderScale >= 1 && el.previewCanvas.width > 0 && el.previewCanvas.height > 0) {
+      return canvasToBlobAsync(el.previewCanvas);
+    }
+    // プレビューが軽量縮小版の場合は書き出し時のみフル解像度で一時描画し、完了後すぐメモリ解放
+    const exportCanvas = document.createElement('canvas');
+    try {
+      GridEngine.renderGridToCanvas(
+        state.imageSource,
+        state.imageWidth,
+        state.imageHeight,
+        {
+          ...getCurrentRenderOptions(),
+          renderScale: 1,
+        },
+        exportCanvas
+      );
+      return await canvasToBlobAsync(exportCanvas);
+    } finally {
+      exportCanvas.width = 0;
+      exportCanvas.height = 0;
+    }
+  }
+
   let isDownloadingPng = false;
+  let isCopyingPng = false;
 
   function isIosLikeDevice() {
     const ua = navigator.userAgent || '';
@@ -1692,8 +2063,23 @@
   async function downloadPng() {
     if (!state.lastMeta || isDownloadingPng) return;
     isDownloadingPng = true;
+    const isHeavyExport =
+      state.previewRenderScale < 1 ||
+      state.lastMeta.canvasWidth * state.lastMeta.canvasHeight > 4000000;
+    el.btnDownload.disabled = true;
+    if (isHeavyExport) {
+      setLoading(true, 'PNGを作成中...');
+    }
     try {
-      const blob = await canvasToPngBlob();
+      if (isHeavyExport) {
+        // 作成中表示を1フレーム先に描画してからフル解像度変換を行う
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      }
+      const blob = await exportFullResPngBlob();
+      if (isHeavyExport) {
+        setLoading(false);
+      }
+
       let filename = (el.inputOutputName.value || '').trim() || defaultOutputName();
       if (!/\.png$/i.test(filename)) {
         filename += '.png';
@@ -1727,22 +2113,53 @@
     } catch (err) {
       setError(err.message || '保存に失敗しました。');
     } finally {
+      setLoading(false);
       isDownloadingPng = false;
+      updateOutputButtons(Boolean(state.lastMeta));
     }
   }
 
   async function copyPngToClipboard() {
-    if (!state.lastMeta) return;
+    if (!state.lastMeta || isCopyingPng) return;
     if (!navigator.clipboard || typeof window.ClipboardItem === 'undefined') {
       showToast('このブラウザは画像のコピーに対応していません');
       return;
     }
+    isCopyingPng = true;
+    const isHeavyExport =
+      state.previewRenderScale < 1 ||
+      state.lastMeta.canvasWidth * state.lastMeta.canvasHeight > 4000000;
+    el.btnCopy.disabled = true;
+    if (isHeavyExport) {
+      setLoading(true, 'PNGを作成中...');
+    }
+
+    const buildBlob = async () => {
+      if (isHeavyExport) {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      }
+      return exportFullResPngBlob();
+    };
+
     try {
-      const blob = await canvasToPngBlob();
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      // Promise 版 ClipboardItem でジェスチャー権限を保ったままフル解像度生成する（Safari / Chrome 対応）
+      try {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': buildBlob() })]);
+      } catch (promiseErr) {
+        if (promiseErr && promiseErr.name === 'TypeError') {
+          const blob = await buildBlob();
+          await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        } else {
+          throw promiseErr;
+        }
+      }
       showToast('画像をクリップボードにコピーしました');
     } catch (_) {
       showToast('クリップボードへのコピーに失敗しました（HTTPS環境でお試しください）');
+    } finally {
+      setLoading(false);
+      isCopyingPng = false;
+      updateOutputButtons(Boolean(state.lastMeta));
     }
   }
 
@@ -2048,9 +2465,15 @@
       });
     }
 
-    // 2D 彩度・明度マップ操作
+    // 2D 彩度・明度マップ操作（ドラッグ中は rect をキャッシュし rAF で 1 フレーム 1 回へ集約）
+    let svDragging = false;
+    let svRect = null;
+    let svRafId = 0;
+    let svPendingX = 0;
+    let svPendingY = 0;
+
     const updateSvFromPointer = (clientX, clientY) => {
-      const rect = el.paletteSv.getBoundingClientRect();
+      const rect = svRect || el.paletteSv.getBoundingClientRect();
       if (!rect.width || !rect.height) return;
       const s = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
       const v = Math.max(0, Math.min(1, 1 - (clientY - rect.top) / rect.height));
@@ -2060,27 +2483,48 @@
       applyColorFromRgb(r, g, b, true, false);
     };
 
-    let svDragging = false;
     el.paletteSv.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
       e.preventDefault();
       svDragging = true;
-      el.paletteSv.setPointerCapture(e.pointerId);
+      svRect = el.paletteSv.getBoundingClientRect();
+      try {
+        el.paletteSv.setPointerCapture(e.pointerId);
+      } catch (_) {}
       updateSvFromPointer(e.clientX, e.clientY);
     });
     el.paletteSv.addEventListener('pointermove', (e) => {
       if (!svDragging) return;
-      updateSvFromPointer(e.clientX, e.clientY);
+      svPendingX = e.clientX;
+      svPendingY = e.clientY;
+      if (svRafId) return;
+      svRafId = requestAnimationFrame(() => {
+        svRafId = 0;
+        if (svDragging) updateSvFromPointer(svPendingX, svPendingY);
+      });
     });
     const endSvDrag = () => {
+      if (!svDragging) return;
       svDragging = false;
+      svRect = null;
+      if (svRafId) {
+        cancelAnimationFrame(svRafId);
+        svRafId = 0;
+        updateSvFromPointer(svPendingX, svPendingY);
+      }
+      flushSaveSettings();
     };
     el.paletteSv.addEventListener('pointerup', endSvDrag);
     el.paletteSv.addEventListener('pointercancel', endSvDrag);
 
-    // 色相バー操作
+    // 色相バー操作（ドラッグ中は rect をキャッシュし rAF で集約）
+    let hueDragging = false;
+    let hueRect = null;
+    let hueRafId = 0;
+    let huePendingX = 0;
+
     const updateHueFromPointer = (clientX) => {
-      const rect = el.paletteHue.getBoundingClientRect();
+      const rect = hueRect || el.paletteHue.getBoundingClientRect();
       if (!rect.width) return;
       const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
       const h = ratio * 360;
@@ -2089,20 +2533,35 @@
       applyColorFromRgb(r, g, b, true, false);
     };
 
-    let hueDragging = false;
     el.paletteHue.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
       e.preventDefault();
       hueDragging = true;
-      el.paletteHue.setPointerCapture(e.pointerId);
+      hueRect = el.paletteHue.getBoundingClientRect();
+      try {
+        el.paletteHue.setPointerCapture(e.pointerId);
+      } catch (_) {}
       updateHueFromPointer(e.clientX);
     });
     el.paletteHue.addEventListener('pointermove', (e) => {
       if (!hueDragging) return;
-      updateHueFromPointer(e.clientX);
+      huePendingX = e.clientX;
+      if (hueRafId) return;
+      hueRafId = requestAnimationFrame(() => {
+        hueRafId = 0;
+        if (hueDragging) updateHueFromPointer(huePendingX);
+      });
     });
     const endHueDrag = () => {
+      if (!hueDragging) return;
       hueDragging = false;
+      hueRect = null;
+      if (hueRafId) {
+        cancelAnimationFrame(hueRafId);
+        hueRafId = 0;
+        updateHueFromPointer(huePendingX);
+      }
+      flushSaveSettings();
     };
     el.paletteHue.addEventListener('pointerup', endHueDrag);
     el.paletteHue.addEventListener('pointercancel', endHueDrag);
@@ -2344,7 +2803,7 @@
       }
     });
 
-    // スクロール／パンで中央から移動したら「画面に合わせる」を表示（慣性ロック中は移動を遮断）
+    // スクロール／パンで中央から移動したら「画面に合わせる」を表示（rAF 集約＋キャッシュ参照で軽量化）
     el.canvasStage.addEventListener(
       'scroll',
       () => {
@@ -2359,7 +2818,11 @@
           scheduleScrollLockRelease(120);
           return;
         }
-        updateFitButtonVisibility();
+        if (stageCache.scrollRafId) return;
+        stageCache.scrollRafId = requestAnimationFrame(() => {
+          stageCache.scrollRafId = 0;
+          updateFitButtonVisibility();
+        });
       },
       { passive: true }
     );
@@ -2376,7 +2839,12 @@
       }
     });
 
-    // ホイール操作：通常スクロールはネイティブで上下左右へ移動、Ctrl+ホイール／ピンチで中庸な感度のズーム
+    // ホイール操作：通常スクロールはネイティブ、Ctrl+ホイール／ピンチは rAF 集約で滑らかにズーム
+    let wheelZoomRafId = 0;
+    let wheelZoomFactor = 1;
+    let wheelZoomX = 0;
+    let wheelZoomY = 0;
+
     el.canvasStage.addEventListener(
       'wheel',
       (e) => {
@@ -2397,8 +2865,18 @@
         if (rawDy === 0) return;
         const mag = Math.min(150, Math.abs(rawDy));
         const delta = Math.sign(rawDy) * (0.014 * Math.pow(mag, 0.56));
-        const factor = Math.exp(-delta);
-        setManualZoom(state.zoomScale * factor, e.clientX, e.clientY);
+        wheelZoomFactor *= Math.exp(-delta);
+        wheelZoomX = e.clientX;
+        wheelZoomY = e.clientY;
+        if (wheelZoomRafId) return;
+        wheelZoomRafId = requestAnimationFrame(() => {
+          wheelZoomRafId = 0;
+          const factor = wheelZoomFactor;
+          wheelZoomFactor = 1;
+          if (state.lastMeta && factor !== 1) {
+            setManualZoom(state.zoomScale * factor, wheelZoomX, wheelZoomY);
+          }
+        });
       },
       { passive: false }
     );
@@ -2446,10 +2924,14 @@
     el.canvasStage.addEventListener('pointerup', endPan);
     el.canvasStage.addEventListener('pointercancel', endPan);
 
-    // スマホ向け 2本指ピンチズーム（プレビュー画像のみを2本指の中心基準で拡大縮小）
+    // スマホ向け 2本指ピンチズーム（rAF 集約で毎フレーム 1 回に抑えて滑らかに拡大縮小）
     let pinchActive = false;
     let pinchStartDist = 0;
     let pinchStartScale = 1;
+    let pinchRafId = 0;
+    let pinchPendingScale = 1;
+    let pinchPendingMidX = 0;
+    let pinchPendingMidY = 0;
 
     const getTouchMetrics = (touches) => {
       const dx = touches[1].clientX - touches[0].clientX;
@@ -2483,8 +2965,16 @@
         e.preventDefault();
         const { dist, midX, midY } = getTouchMetrics(e.touches);
         if (pinchStartDist <= 0) return;
-        const nextScale = pinchStartScale * (dist / pinchStartDist);
-        setManualZoom(nextScale, midX, midY);
+        pinchPendingScale = pinchStartScale * (dist / pinchStartDist);
+        pinchPendingMidX = midX;
+        pinchPendingMidY = midY;
+        if (pinchRafId) return;
+        pinchRafId = requestAnimationFrame(() => {
+          pinchRafId = 0;
+          if (pinchActive && state.lastMeta) {
+            setManualZoom(pinchPendingScale, pinchPendingMidX, pinchPendingMidY);
+          }
+        });
       },
       { passive: false }
     );
@@ -2492,39 +2982,52 @@
     const endPinch = (e) => {
       if (e.touches.length < 2) {
         pinchActive = false;
+        if (pinchRafId) {
+          cancelAnimationFrame(pinchRafId);
+          pinchRafId = 0;
+        }
       }
     };
     el.canvasStage.addEventListener('touchend', endPinch, { passive: true });
     el.canvasStage.addEventListener('touchcancel', endPinch, { passive: true });
 
-    // リサイズ・スマホ仮想キーボード追従
-    const clearFocusTimers = () => {
-      while (mobileViewport.focusTimers.length > 0) {
-        clearTimeout(mobileViewport.focusTimers.pop());
-      }
-    };
+    // デバウンス中の設定保存をページ離脱時に確実にフラッシュ
+    window.addEventListener('pagehide', flushSaveSettings);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') flushSaveSettings();
+    });
 
+    // リサイズ・スマホ仮想キーボード追従（rAF 集約とヒステリシス制御で iOS Safari の荒ぶりを防止）
     document.addEventListener('focusin', (e) => {
       if (!isMobileLayout() || !isEditableInput(e.target)) return;
-      clearTimeout(mobileViewport.blurTimer);
-      clearFocusTimers();
-      syncMobileViewport({ scrollInput: true, keepIfOpen: true });
-      [80, 260, 450].forEach((ms) => {
-        mobileViewport.focusTimers.push(
-          setTimeout(() => {
-            syncMobileViewport({ scrollInput: true, keepIfOpen: ms < 300 });
-          }, ms)
-        );
-      });
+      clearTimeout(mobileViewport.blurCheckTimer);
+      clearTimeout(mobileViewport.postCloseResetTimer);
+      clearTimeout(mobileViewport.focusFallbackTimer);
+
+      if (mobileViewport.kbOpen) {
+        // すでにキーボード表示中（入力欄間の移動）は 1 フレームだけ可視位置を整える
+        scheduleMobileViewportSync({ scrollInput: true });
+        return;
+      }
+
+      // キーボード展開は visualViewport.resize が主導し、未発火端末のみ 1 回だけ安全確認
+      mobileViewport.focusFallbackTimer = setTimeout(() => {
+        if (isMobileLayout() && isEditableInput(document.activeElement)) {
+          scheduleMobileViewportSync({ scrollInput: true });
+        }
+      }, 280);
     });
 
     document.addEventListener('focusout', (e) => {
       if (!isEditableInput(e.target)) return;
-      clearFocusTimers();
-      clearTimeout(mobileViewport.blurTimer);
-      mobileViewport.blurTimer = setTimeout(() => {
-        syncMobileViewport();
-      }, 120);
+      clearTimeout(mobileViewport.focusFallbackTimer);
+      clearTimeout(mobileViewport.blurCheckTimer);
+      // 入力欄間の移動や iOS キーボード収納アニメーション完了を待ってから確認
+      mobileViewport.blurCheckTimer = setTimeout(() => {
+        if (isMobileLayout() && !isEditableInput(document.activeElement)) {
+          scheduleMobileViewportSync();
+        }
+      }, 320);
     });
 
     // 単一行入力欄で Enter / 完了 を押したらキーボードを閉じる
@@ -2597,27 +3100,44 @@
     );
 
     if (window.visualViewport) {
-      window.visualViewport.addEventListener('resize', () => syncMobileViewport());
-      window.visualViewport.addEventListener('scroll', () => syncMobileViewport());
+      window.visualViewport.addEventListener('resize', () => {
+        if (isMobileLayout()) {
+          scheduleMobileViewportSync();
+        }
+      });
+      window.visualViewport.addEventListener('scroll', () => {
+        if (!isMobileLayout()) return;
+        const vv = window.visualViewport;
+        const rawTop = vv ? Math.round(vv.offsetTop || 0) : 0;
+        if (!mobileViewport.kbOpen && !mobileViewport.appliedTransform && rawTop <= 0) {
+          return;
+        }
+        scheduleMobileViewportSync();
+      });
     }
 
     window.addEventListener(
       'scroll',
       () => {
-        if (isMobileLayout()) {
-          syncMobileViewport();
+        if (!isMobileLayout()) return;
+        if (!mobileViewport.kbOpen && !isEditableInput(document.activeElement)) {
+          if (window.scrollY !== 0 || window.scrollX !== 0) {
+            window.scrollTo(0, 0);
+          }
+          return;
         }
+        scheduleMobileViewportSync();
       },
       { passive: true }
     );
 
     window.addEventListener('resize', () => {
       if (isMobileLayout()) {
-        syncMobileViewport();
+        scheduleMobileViewportSync();
       } else {
         const wasCentered = isViewNearCenter();
         clearMobileViewportVars();
-        syncMobileStageHeight();
+        syncMobileStageHeight({ force: true });
         if (!state.lastMeta) return;
         if (state.zoomMode === 'fit') {
           if (wasCentered) state.needsRecenter = true;

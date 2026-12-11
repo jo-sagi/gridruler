@@ -29,9 +29,9 @@
   --drop-hover-border: #ffffff;
   --drop-hover-bg: rgba(255, 255, 255, 0.42);
   --drop-hover-glow: 0 0 0 1.5px rgba(255, 255, 255, 0.95), 0 0 20px rgba(255, 255, 255, 0.92), 0 4px 18px rgba(24, 24, 27, 0.14);
-  --overlay-bg: rgba(255, 255, 255, 0.86);
-  --loading-bg: rgba(246, 246, 247, 0.78);
-  --float-bg: rgba(255, 255, 255, 0.92);
+  --overlay-bg: rgba(255, 255, 255, 0.92);
+  --loading-bg: rgba(246, 246, 247, 0.86);
+  --float-bg: rgba(255, 255, 255, 0.96);
   --scrollbar-thumb: #d4d7de;
   --swatch-border: rgba(0, 0, 0, 0.16);
   --swatch-light-border: rgba(0, 0, 0, 0.28);
@@ -86,9 +86,9 @@
   --drop-hover-border: #ffffff;
   --drop-hover-bg: rgba(255, 255, 255, 0.035);
   --drop-hover-glow: 0 0 0 1px rgba(255, 255, 255, 0.55), 0 0 24px rgba(255, 255, 255, 0.24), inset 0 0 16px rgba(255, 255, 255, 0.06);
-  --overlay-bg: rgba(24, 24, 27, 0.88);
-  --loading-bg: rgba(17, 17, 19, 0.8);
-  --float-bg: rgba(24, 24, 27, 0.9);
+  --overlay-bg: rgba(24, 24, 27, 0.92);
+  --loading-bg: rgba(17, 17, 19, 0.86);
+  --float-bg: rgba(24, 24, 27, 0.95);
   --scrollbar-thumb: #3f3f46;
   --swatch-border: rgba(255, 255, 255, 0.16);
   --swatch-light-border: rgba(255, 255, 255, 0.35);
@@ -1252,7 +1252,6 @@ button:disabled {
   padding: 0 10px;
   border-radius: var(--radius-md);
   background: var(--float-bg);
-  backdrop-filter: blur(8px);
   border: 1px solid var(--border);
   box-shadow: var(--shadow-float);
   transition: border-color 140ms ease, background-color 140ms ease;
@@ -1287,7 +1286,6 @@ button:disabled {
   height: 28px;
   border-radius: var(--radius-md);
   background: var(--float-bg);
-  backdrop-filter: blur(8px);
   border: 1px solid var(--border);
   box-shadow: var(--shadow-float);
   overflow: hidden;
@@ -1342,7 +1340,6 @@ button:disabled {
   padding: 0 11px;
   border-radius: 999px;
   background: var(--float-bg);
-  backdrop-filter: blur(8px);
   border: 1px solid var(--border);
   box-shadow: var(--shadow-float);
   color: var(--text-secondary);
@@ -1419,6 +1416,7 @@ button:disabled {
   letter-spacing: 0.02em;
   box-shadow: var(--shadow-float);
   pointer-events: auto;
+  touch-action: manipulation;
   flex-shrink: 0;
 }
 
@@ -1429,7 +1427,6 @@ button:disabled {
   border: 2px dashed var(--accent);
   border-radius: var(--radius-lg);
   background: var(--overlay-bg);
-  backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1616,7 +1613,6 @@ button:disabled {
   justify-content: center;
   gap: 10px;
   background: var(--loading-bg);
-  backdrop-filter: blur(4px);
   z-index: 25;
   font-size: 12.5px;
   font-weight: 500;
@@ -1723,12 +1719,11 @@ button:disabled {
 
   .app-shell {
     position: fixed;
-    top: var(--vv-top, 0px);
+    top: 0;
     left: 0;
     right: 0;
     height: 100vh;
     height: 100dvh;
-    height: var(--vv-height, 100dvh);
     overflow: hidden;
   }
 
@@ -2026,9 +2021,17 @@ button:disabled {
   }
 
   /* ソフトキーボード表示中：プレビューと入力欄を同時に見やすく保つ省スペース構成 */
+  :root.is-kb-open .app-shell {
+    will-change: transform;
+  }
+
   :root.is-kb-open .topbar,
   :root.is-kb-open .inspector-footer {
     display: none;
+  }
+
+  :root.is-kb-open .inspector-scroll {
+    padding-bottom: 32px;
   }
 
   :root.is-kb-open .stage-top-bar {

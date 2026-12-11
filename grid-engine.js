@@ -40,6 +40,18 @@
 
   let _colorProbeCanvas = null;
   let _colorProbeCtx = null;
+  let _measureCanvas = null;
+  let _measureCtx = null;
+
+  function getMeasureCtx() {
+    if (!_measureCtx) {
+      _measureCanvas = document.createElement('canvas');
+      _measureCanvas.width = 1;
+      _measureCanvas.height = 1;
+      _measureCtx = _measureCanvas.getContext('2d');
+    }
+    return _measureCtx;
+  }
 
   function toHex(r, g, b) {
     return (
@@ -312,30 +324,9 @@
   }
 
   /**
-   * 文字列の視覚的な中心が (cx, cy) に一致するよう描画する。
-   */
-  function drawCenteredText(ctx, cx, cy, str, font, fillCss) {
-    ctx.font = font;
-    ctx.fillStyle = fillCss;
-    ctx.textAlign = 'center';
-
-    const m = ctx.measureText(str);
-    if (
-      typeof m.actualBoundingBoxAscent === 'number' &&
-      typeof m.actualBoundingBoxDescent === 'number' &&
-      (m.actualBoundingBoxAscent > 0 || m.actualBoundingBoxDescent > 0)
-    ) {
-      ctx.textBaseline = 'alphabetic';
-      const yOffset = (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2;
-      ctx.fillText(str, cx, cy + yOffset);
-    } else {
-      ctx.textBaseline = 'middle';
-      ctx.fillText(str, cx, cy);
-    }
-  }
-
-  /**
    * 画像ソースに対して格子・番号・下部文字を targetCanvas へ描画し、メタ情報を返す。
+   * opts.renderScale (< 1) を指定すると、レイアウト計算は元解像度 (w, h) で行いつつ
+   * プレビュー用の軽量解像度キャンバスへ縮小描画する。
    */
   function renderGridToCanvas(source, w, h, opts, targetCanvas) {
     const layout = computeGridLayout(w, h, opts);
@@ -358,7 +349,7 @@
 
     const canvasW = w + pad * 2;
 
-    // テキスト計測用の一時コンテキスト
+    // テキスト計測用コンテキスト（再利用して毎回の一時Canvas生成を避ける）
     let textLines = [];
     let fittedTextSize = null;
     let textLineH = 0;
@@ -383,11 +374,7 @@
         initialTextSize = ts;
       }
 
-      const measureCanvas = document.createElement('canvas');
-      measureCanvas.width = 1;
-      measureCanvas.height = 1;
-      const mCtx = measureCanvas.getContext('2d');
-
+      const mCtx = getMeasureCtx();
       fittedTextSize = fitTextFont(mCtx, textLines, initialTextSize, canvasW * 0.94, fontFamily);
       mCtx.font = `400 ${fittedTextSize}px ${fontFamily}`;
 
@@ -414,7 +401,7 @@
 
     const canvasH = h + pad * 2 + extraBottom;
 
-    // ブラウザ上限チェック
+    // ブラウザ上限チェック（フル解像度書き出し時のサイズ基準）
     const totalPixels = canvasW * canvasH;
     let warning = null;
     if (canvasW > 32767 || canvasH > 32767 || totalPixels > 268435456) {
@@ -428,14 +415,27 @@
       warning = `高解像度画像（${canvasW} × ${canvasH} px）です。PCでは問題なく動作しますが、スマホブラウザでは制限にかかることがあります。`;
     }
 
+    const rawRenderScale = Number(opts.renderScale);
+    const renderScale =
+      Number.isFinite(rawRenderScale) && rawRenderScale > 0 && rawRenderScale < 1
+        ? rawRenderScale
+        : 1;
+    const outW = renderScale < 1 ? Math.max(1, Math.round(canvasW * renderScale)) : canvasW;
+    const outH = renderScale < 1 ? Math.max(1, Math.round(canvasH * renderScale)) : canvasH;
+    const scaleX = outW / canvasW;
+    const scaleY = outH / canvasH;
+
     const canvas = targetCanvas || document.createElement('canvas');
-    canvas.width = canvasW;
-    canvas.height = canvasH;
+    // 同じサイズなら width/height の再代入を省き、GPU バッファの毎回の破棄・再確保を防止
+    if (canvas.width !== outW) canvas.width = outW;
+    if (canvas.height !== outH) canvas.height = outH;
 
     const ctx = canvas.getContext('2d', { alpha: false });
     if (!ctx) {
       throw new Error('Canvas の初期化に失敗しました。画像サイズが大きすぎる可能性があります。');
     }
+
+    ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
 
     // 1. 白い背景（余白 + 透過部分の白埋め）
     ctx.fillStyle = '#ffffff';
@@ -447,47 +447,90 @@
     // 3. 格子線（左上が基準。画像の4辺の外枠と内側の区切り線を描く）
     ctx.save();
     ctx.strokeStyle = lineRgb.css;
-    ctx.lineWidth = lineWidth;
+    // プレビュー縮小時に細い線がサブピクセルで薄く消えないよう下限を約1px相当へ補正
+    const drawLineWidth = renderScale < 1 ? Math.max(lineWidth, 0.9 / renderScale) : lineWidth;
+    ctx.lineWidth = drawLineWidth;
     ctx.lineCap = 'butt';
     ctx.lineJoin = 'miter';
 
-    const snap = (coord) => (lineWidth % 2 === 1 ? Math.round(coord) + 0.5 : Math.round(coord));
+    const snapX = (coord) => {
+      if (renderScale < 1) {
+        const px = coord * scaleX;
+        const snappedPx = Math.round(drawLineWidth * scaleX) % 2 === 1 ? Math.round(px) + 0.5 : Math.round(px);
+        return snappedPx / scaleX;
+      }
+      return lineWidth % 2 === 1 ? Math.round(coord) + 0.5 : Math.round(coord);
+    };
+    const snapY = (coord) => {
+      if (renderScale < 1) {
+        const py = coord * scaleY;
+        const snappedPy = Math.round(drawLineWidth * scaleY) % 2 === 1 ? Math.round(py) + 0.5 : Math.round(py);
+        return snappedPy / scaleY;
+      }
+      return lineWidth % 2 === 1 ? Math.round(coord) + 0.5 : Math.round(coord);
+    };
 
     // 画像の4辺（線幅分を内側へ寄せて描き、余白へのはみ出しや元画像比較時の枠残りを防ぐ）
-    const halfLw = lineWidth / 2;
-    const bx = w > lineWidth ? pad + halfLw : pad;
-    const by = h > lineWidth ? pad + halfLw : pad;
-    const bw = w > lineWidth ? w - lineWidth : w;
-    const bh = h > lineWidth ? h - lineWidth : h;
+    const halfLw = drawLineWidth / 2;
+    const bx = w > drawLineWidth ? pad + halfLw : pad;
+    const by = h > drawLineWidth ? pad + halfLw : pad;
+    const bw = w > drawLineWidth ? w - drawLineWidth : w;
+    const bh = h > drawLineWidth ? h - drawLineWidth : h;
     ctx.strokeRect(bx, by, bw, bh);
 
     ctx.beginPath();
     for (let k = 1; k < nCols; k++) {
-      const x = snap(pad + k * stepPx);
+      const x = snapX(pad + k * stepPx);
       ctx.moveTo(x, pad);
       ctx.lineTo(x, pad + h);
     }
     for (let k = 1; k < nRows; k++) {
-      const y = snap(pad + k * stepPx);
+      const y = snapY(pad + k * stepPx);
       ctx.moveTo(pad, y);
       ctx.lineTo(pad + w, y);
     }
     ctx.stroke();
     ctx.restore();
 
-    // 4. 番号（各マスの中央。途中までしかない端のマスには入れない）
-    const numFont = `700 ${numSize}px ${fontFamily}`;
-    for (let c = 1; c <= fullCols; c++) {
-      const cx = pad + (c - 0.5) * stepPx;
-      const label = String(c);
-      drawCenteredText(ctx, cx, pad / 2.0, label, numFont, numRgb.css); // 上
-      drawCenteredText(ctx, cx, pad + h + pad / 2.0, label, numFont, numRgb.css); // 下
-    }
-    for (let r = 1; r <= fullRows; r++) {
-      const cy = pad + (r - 0.5) * stepPx;
-      const label = String(r);
-      drawCenteredText(ctx, pad / 2.0, cy, label, numFont, numRgb.css); // 左
-      drawCenteredText(ctx, pad + w + pad / 2.0, cy, label, numFont, numRgb.css); // 右
+    // 4. 番号（各マスの中央。フォント設定と縦位置計測をループ外で1回に集約）
+    if (fullCols > 0 || fullRows > 0) {
+      ctx.save();
+      ctx.font = `700 ${numSize}px ${fontFamily}`;
+      ctx.fillStyle = numRgb.css;
+      ctx.textAlign = 'center';
+
+      const digitMetrics = ctx.measureText('0123456789');
+      const hasDigitBox =
+        typeof digitMetrics.actualBoundingBoxAscent === 'number' &&
+        typeof digitMetrics.actualBoundingBoxDescent === 'number' &&
+        (digitMetrics.actualBoundingBoxAscent > 0 || digitMetrics.actualBoundingBoxDescent > 0);
+
+      let yOffset = 0;
+      if (hasDigitBox) {
+        ctx.textBaseline = 'alphabetic';
+        yOffset = (digitMetrics.actualBoundingBoxAscent - digitMetrics.actualBoundingBoxDescent) / 2;
+      } else {
+        ctx.textBaseline = 'middle';
+      }
+
+      const topY = pad / 2.0 + yOffset;
+      const bottomY = pad + h + pad / 2.0 + yOffset;
+      for (let c = 1; c <= fullCols; c++) {
+        const cx = pad + (c - 0.5) * stepPx;
+        const label = String(c);
+        ctx.fillText(label, cx, topY);
+        ctx.fillText(label, cx, bottomY);
+      }
+
+      const leftX = pad / 2.0;
+      const rightX = pad + w + pad / 2.0;
+      for (let r = 1; r <= fullRows; r++) {
+        const cy = pad + (r - 0.5) * stepPx + yOffset;
+        const label = String(r);
+        ctx.fillText(label, leftX, cy);
+        ctx.fillText(label, rightX, cy);
+      }
+      ctx.restore();
     }
 
     // 5. 下部テキスト（黒・中央そろえ）
@@ -505,10 +548,15 @@
       ctx.restore();
     }
 
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+
     return {
       ...layout,
       canvasWidth: canvasW,
       canvasHeight: canvasH,
+      renderedWidth: outW,
+      renderedHeight: outH,
+      renderScale,
       autoTextSize,
       fittedTextSize,
       extraBottom,
