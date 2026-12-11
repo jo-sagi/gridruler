@@ -1410,25 +1410,6 @@ button:disabled {
   transform: scaleY(1);
 }
 
-.stage-kb-done {
-  display: none;
-  align-items: center;
-  justify-content: center;
-  height: 24px;
-  padding: 0 11px;
-  border: none;
-  border-radius: 999px;
-  background: var(--accent);
-  color: var(--accent-fg);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  box-shadow: var(--shadow-float);
-  pointer-events: auto;
-  touch-action: manipulation;
-  flex-shrink: 0;
-}
-
 .stage-viewport.is-dragover::after {
   content: "ここにドロップして読み込む";
   position: absolute;
@@ -2056,23 +2037,7 @@ button:disabled {
   }
 
   :root.is-kb-open .stage-top-bar {
-    top: 6px;
-    left: 8px;
-    right: 8px;
-  }
-
-  :root.is-kb-open .stage-file-group {
     display: none;
-  }
-
-  :root.is-kb-open .stage-pill-btn {
-    height: 22px;
-    padding: 0 8px;
-    font-size: 10.5px;
-  }
-
-  :root.is-kb-open .stage-kb-done {
-    display: inline-flex;
   }
 
   :root.is-kb-open .empty-state {

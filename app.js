@@ -147,7 +147,6 @@
     compareCanvas: document.getElementById('compare-canvas'),
 
     btnCompare: document.getElementById('btn-compare'),
-    btnKbDone: document.getElementById('btn-kb-done'),
     stagePdfNav: document.getElementById('topbar-pdf-nav'),
     stagePdfPrev: document.getElementById('stage-pdf-prev'),
     stagePdfLabel: document.getElementById('stage-pdf-label'),
@@ -1776,7 +1775,7 @@
       const viewportW = el.stageViewport.clientWidth || window.innerWidth;
       const availW = Math.max(120, viewportW - 20);
       const idealImgH = (availW * ch) / cw;
-      const padY = 40; // 上32px + 下8px
+      const padY = 16; // 上下各8px（キーボード表示中は上部ボタン非表示のため全面を活用）
       const minKbH = Math.min(120, maxKbH);
       const targetH = Math.max(minKbH, Math.min(maxKbH, Math.ceil(idealImgH + padY)));
       // キーボード表示中の文字入力による微細な再描画ではプレビュー枠の高さを揺らさない
@@ -1812,7 +1811,7 @@
     const isMobile = isMobileLayout();
     const isKbOpen = isMobile && mobileViewport.kbOpen;
     const padX = isKbOpen ? 20 : isMobile ? 24 : 64;
-    const padY = isKbOpen ? 40 : isMobile ? 54 : 116;
+    const padY = isKbOpen ? 16 : isMobile ? 54 : 116;
     const clientW = typeof stageW === 'number' ? stageW : el.canvasStage.clientWidth;
     const clientH = typeof stageH === 'number' ? stageH : el.canvasStage.clientHeight;
     const availW = Math.max(40, clientW - padX);
@@ -1896,8 +1895,8 @@
     const maxScrollTop = Math.max(0, scrollH - stageH);
     const isMobile = isMobileLayout();
     const isKbOpen = isMobile && mobileViewport.kbOpen;
-    // 上下の操作UIと重なりにくい光学的中央オフセット（モバイルは元画像ボタン分の下余白補正）
-    const offsetY = isKbOpen ? -12 : isMobile ? -13 : 10;
+    // 上下の操作UIと重なりにくい光学的中央オフセット（キーボード表示中は上部ボタン非表示のため中央寄せ）
+    const offsetY = isKbOpen ? 0 : isMobile ? -13 : 10;
     return {
       left: Math.round(maxScrollLeft / 2),
       top: Math.max(0, Math.min(maxScrollTop, Math.round(maxScrollTop / 2 + offsetY))),
@@ -1913,7 +1912,7 @@
     const maxScrollTop = Math.max(0, el.canvasStage.scrollHeight - el.canvasStage.clientHeight);
     const isMobile = isMobileLayout();
     const isKbOpen = isMobile && mobileViewport.kbOpen;
-    const offsetY = isKbOpen ? -12 : isMobile ? -13 : 10;
+    const offsetY = isKbOpen ? 0 : isMobile ? -13 : 10;
     return {
       left: Math.round(maxScrollLeft / 2),
       top: Math.max(0, Math.min(maxScrollTop, Math.round(maxScrollTop / 2 + offsetY))),
@@ -3095,21 +3094,6 @@
         e.target.blur();
       }
     });
-
-    // キーボード表示中の「完了」ボタン
-    if (el.btnKbDone) {
-      el.btnKbDone.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        if (isEditableInput(document.activeElement)) {
-          document.activeElement.blur();
-        }
-      });
-      el.btnKbDone.addEventListener('click', () => {
-        if (isEditableInput(document.activeElement)) {
-          document.activeElement.blur();
-        }
-      });
-    }
 
     // スマホでキーボード表示中にプレビュー領域を軽くタップしたらキーボードを閉じる
     let stageTapStart = null;
