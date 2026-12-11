@@ -1715,6 +1715,7 @@ button:disabled {
   body {
     overflow: hidden;
     overscroll-behavior: none;
+    background: var(--bg-surface);
   }
 
   .app-shell {
@@ -2036,7 +2037,8 @@ button:disabled {
 
   :root.is-kb-open .inspector-scroll,
   :root.is-input-focused .inspector-scroll {
-    padding-bottom: 32px;
+    padding-bottom: 62vh;
+    padding-bottom: 62dvh;
   }
 
   :root.is-kb-open .stage-top-bar {

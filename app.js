@@ -194,8 +194,8 @@
     kbOpen: false,
     usesVisualViewportOnly: false,
     stageVvHeight: 0,
-    appliedHeight: '',
     appliedTransform: '',
+    appliedScrollPad: '',
     rafId: 0,
     pendingScrollInput: false,
     pendingForceStage: false,
@@ -1402,13 +1402,16 @@
     return window.innerWidth <= 860;
   }
 
+  function isTouchDevice() {
+    return Boolean(
+      (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
+        navigator.maxTouchPoints > 0
+    );
+  }
+
   function isSmartphoneFooterHideTarget() {
     if (isMobileLayout()) return true;
-    return Boolean(
-      window.matchMedia &&
-        window.matchMedia('(pointer: coarse)').matches &&
-        window.innerHeight <= 540
-    );
+    return isTouchDevice() && window.innerHeight <= 540;
   }
 
   function isEditableInput(node) {
@@ -1442,25 +1445,52 @@
     return window.innerHeight;
   }
 
+  function getMobileSafeVisibleBottom(containerRect) {
+    const vv = window.visualViewport;
+    const winH = window.innerHeight;
+    const vvScale = vv && vv.scale > 0 ? vv.scale : 1;
+    const vvH = vv && vv.height > 0 ? Math.round(vv.height * vvScale) : winH;
+    const vvTop = vv && vvScale <= 1.05 ? Math.max(0, Math.round(vv.offsetTop || 0)) : 0;
+
+    // キーボード実高さを基準にしつつ、iOS 26 Safari のフローティング URL ピル・アクセサリバー分も確実に避ける
+    const shrunk = winH - vvH >= 100;
+    const overlayReserve = isIosLikeDevice() ? (shrunk ? 48 : 96) : 16;
+    const estVisibleH = shrunk ? vvH - overlayReserve : Math.round(winH * 0.44) - 24;
+    const safeBottom = Math.min(
+      containerRect.bottom - 12,
+      vvTop + Math.max(120, estVisibleH)
+    );
+    return Math.max(containerRect.top + 76, safeBottom);
+  }
+
   function scrollFocusedInputIntoInspector(target) {
     if (!isMobileLayout() || !target || !el.inspectorScroll || !el.inspectorScroll.contains(target)) {
       return;
     }
-    const anchor = target.closest('.field, .option-row, .rgb-row, .palette-bar') || target;
+    const anchor = target.closest('.grid-field, .field, .option-row, .rgb-row, .palette-bar') || target;
     const containerRect = el.inspectorScroll.getBoundingClientRect();
     if (containerRect.height <= 0) return;
     const anchorRect = anchor.getBoundingClientRect();
     const targetRect = target.getBoundingClientRect();
-    const pad = 10;
+    const topPad = 12;
+    const safeBottom = getMobileSafeVisibleBottom(containerRect);
 
-    const anchorFits = anchorRect.height <= containerRect.height - pad * 2;
-    const topEdge = anchorFits ? anchorRect.top : targetRect.top;
-    const bottomEdge = targetRect.bottom;
+    if (anchorRect.top < containerRect.top + topPad) {
+      el.inspectorScroll.scrollTop -= containerRect.top + topPad - anchorRect.top;
+      return;
+    }
 
-    if (topEdge < containerRect.top + pad) {
-      el.inspectorScroll.scrollTop -= containerRect.top + pad - topEdge;
-    } else if (bottomEdge > containerRect.bottom - pad) {
-      el.inspectorScroll.scrollTop += bottomEdge - (containerRect.bottom - pad);
+    if (targetRect.bottom > safeBottom) {
+      const targetAnchorTop = containerRect.top + topPad;
+      const deltaToTop = anchorRect.top - targetAnchorTop;
+      const deltaToSafeBottom = targetRect.bottom - safeBottom;
+      const anchorFitsInSafe = anchorRect.height <= safeBottom - targetAnchorTop;
+      const scrollDelta = anchorFitsInSafe
+        ? Math.max(deltaToSafeBottom, Math.min(deltaToTop, deltaToSafeBottom + 28))
+        : deltaToSafeBottom;
+      if (scrollDelta > 0) {
+        el.inspectorScroll.scrollTop += scrollDelta;
+      }
     }
   }
 
@@ -1478,15 +1508,23 @@
     mobileViewport.pendingForceStage = false;
   }
 
-  function applyAppShellGeometry(heightCss, transformCss) {
+  function applyAppShellTransform(transformCss) {
     if (!el.appShell) return;
-    if (mobileViewport.appliedHeight !== heightCss) {
-      mobileViewport.appliedHeight = heightCss;
-      el.appShell.style.height = heightCss;
+    // .app-shell の高さは常に CSS 100dvh を維持（縮小するとキーボード上に黒い空白帯が出るため）
+    if (el.appShell.style.height) {
+      el.appShell.style.height = '';
     }
     if (mobileViewport.appliedTransform !== transformCss) {
       mobileViewport.appliedTransform = transformCss;
       el.appShell.style.transform = transformCss;
+    }
+  }
+
+  function applyInspectorScrollPad(padCss) {
+    if (!el.inspectorScroll) return;
+    if (mobileViewport.appliedScrollPad !== padCss) {
+      mobileViewport.appliedScrollPad = padCss;
+      el.inspectorScroll.style.paddingBottom = padCss;
     }
   }
 
@@ -1499,7 +1537,8 @@
     if (!isSmartphoneFooterHideTarget()) {
       root.classList.remove('is-input-focused');
     }
-    applyAppShellGeometry('', '');
+    applyAppShellTransform('');
+    applyInspectorScrollPad('');
     mobileViewport.kbOpen = false;
     mobileViewport.stageVvHeight = 0;
   }
@@ -1542,8 +1581,8 @@
     if (!isMobileLayout()) {
       if (
         mobileViewport.kbOpen ||
-        mobileViewport.appliedHeight ||
-        mobileViewport.appliedTransform
+        mobileViewport.appliedTransform ||
+        mobileViewport.appliedScrollPad
       ) {
         clearMobileViewportVars();
         syncMobileStageHeight({ force: true });
@@ -1576,8 +1615,9 @@
 
     const activeEl = document.activeElement;
     const inputFocused = isEditableInput(activeEl);
+    const touchMobile = isTouchDevice();
 
-    const iosLayoutGap = winH - unzoomedVvH;
+    const iosLayoutGap = Math.max(0, winH - unzoomedVvH);
     if (inputFocused && iosLayoutGap >= 100) {
       mobileViewport.usesVisualViewportOnly = true;
     }
@@ -1598,13 +1638,16 @@
       : iosLayoutGap < 50 && restGap < 90;
 
     // ヒステリシス付き kbOpen 状態遷移：
-    // 開く時は十分縮小してから、閉じる時はキーボードが実際に収納されてから 1 回だけ切り替える
+    // タッチ端末では入力フォーカス時に確実にキーボード省スペースモードへ入り、
+    // 閉じる時はフォーカスが外れてかつビューポートが復元してから 1 回だけ通常へ戻す
     let nextKbOpen = mobileViewport.kbOpen;
     if (!mobileViewport.kbOpen) {
-      if (inputFocused && viewportClearlyShrunk) {
+      if (inputFocused && (viewportClearlyShrunk || touchMobile)) {
         nextKbOpen = true;
       }
-    } else if (viewportRestored) {
+    } else if (!inputFocused && viewportRestored) {
+      nextKbOpen = false;
+    } else if (!touchMobile && viewportRestored) {
       nextKbOpen = false;
     }
 
@@ -1617,16 +1660,25 @@
       mobileViewport.restHeight = Math.max(vvH, winH);
     }
 
-    // .app-shell の位置・高さ同期：
-    // キーボード表示中のみ GPU translate3d + visualViewport 高さを使用し、収納時は CSS 100dvh へ戻す
+    // .app-shell は常に 100dvh を維持し（黒い空白帯を完全に防止）、
+    // visualViewport が下へスクロールされた分だけ GPU translate3d で上端（プレビュー）を追従させる
     if (!isPageZoomed) {
       if (nextKbOpen || viewportClearlyShrunk) {
-        const nextHeight = `${vvH}px`;
         const nextTransform = vvTop > 0 ? `translate3d(0, ${vvTop}px, 0)` : '';
-        applyAppShellGeometry(nextHeight, nextTransform);
+        applyAppShellTransform(nextTransform);
       } else {
-        applyAppShellGeometry('', '');
+        applyAppShellTransform('');
       }
+    }
+
+    // キーボード表示中は下部の入力欄（「情報を追加」「詳細設定」等）でも
+    // キーボード＋Safari フローティングバーの上に確実に引き上げられるよう下部スクロール余白を確保
+    if (nextKbOpen || inputFocused) {
+      const kbInset = Math.max(iosLayoutGap, restGap);
+      const scrollPadPx = Math.max(Math.round(winH * 0.58), kbInset + 150);
+      applyInspectorScrollPad(`${scrollPadPx}px`);
+    } else {
+      applyInspectorScrollPad('');
     }
 
     if (kbChanged) {
@@ -1634,27 +1686,28 @@
     }
 
     // プレビュー高さ・キャンバス再配置は状態切替・回転・大幅変化の確定時のみ実施（アニメーション中の震え防止）
+    const kbStageBasisH = Math.min(vvH, Math.round(winH * 0.48));
     if (kbChanged || widthChanged || opts.forceStage) {
       clearTimeout(mobileViewport.stageSettleTimer);
       updateMobileStageAndCanvas(
-        nextKbOpen ? vvH : mobileViewport.restHeight,
+        nextKbOpen ? kbStageBasisH : mobileViewport.restHeight,
         wasCenteredBefore
       );
-    } else if (nextKbOpen && inputFocused && Math.abs(mobileViewport.stageVvHeight - vvH) >= 40) {
+    } else if (nextKbOpen && inputFocused && Math.abs(mobileViewport.stageVvHeight - kbStageBasisH) >= 40) {
       clearTimeout(mobileViewport.stageSettleTimer);
       mobileViewport.stageSettleTimer = setTimeout(() => {
         if (!isMobileLayout() || !mobileViewport.kbOpen || !isEditableInput(document.activeElement)) {
           return;
         }
-        const settledH = getEffectiveViewportHeight();
-        if (Math.abs(mobileViewport.stageVvHeight - settledH) >= 32) {
-          updateMobileStageAndCanvas(settledH);
+        const settledBasis = Math.min(getEffectiveViewportHeight(), Math.round(window.innerHeight * 0.48));
+        if (Math.abs(mobileViewport.stageVvHeight - settledBasis) >= 32) {
+          updateMobileStageAndCanvas(settledBasis);
           scrollFocusedInputIntoInspector(document.activeElement);
         }
       }, 150);
     }
 
-    if (nextKbOpen && inputFocused && (kbChanged || opts.scrollInput)) {
+    if ((nextKbOpen || inputFocused) && inputFocused && (kbChanged || opts.scrollInput)) {
       scrollFocusedInputIntoInspector(activeEl);
     }
 
@@ -1676,7 +1729,7 @@
         ) {
           window.scrollTo(0, 0);
         }
-        applyAppShellGeometry('', '');
+        applyAppShellTransform('');
       }, 180);
     }
   }
@@ -1689,31 +1742,33 @@
       return;
     }
 
-    const availViewportH =
+    const winH = window.innerHeight;
+    const rawAvailH =
       typeof opts.availHeight === 'number' && opts.availHeight > 0
         ? opts.availHeight
         : mobileViewport.kbOpen
-        ? mobileViewport.stageVvHeight || getEffectiveViewportHeight()
-        : mobileViewport.restHeight || window.innerHeight;
+        ? mobileViewport.stageVvHeight || Math.min(getEffectiveViewportHeight(), Math.round(winH * 0.48))
+        : mobileViewport.restHeight || winH;
     const cw = el.previewCanvas.width;
     const ch = el.previewCanvas.height;
 
     if (mobileViewport.kbOpen) {
-      mobileViewport.stageVvHeight = availViewportH;
-      const minInspectorH = availViewportH < 300 ? 115 : 155;
+      const kbAvailH = Math.min(rawAvailH, Math.round(winH * 0.48));
+      mobileViewport.stageVvHeight = kbAvailH;
+      const minInspectorH = kbAvailH < 300 ? 120 : 165;
       const maxKbH = Math.max(
         96,
-        Math.min(Math.round(availViewportH * 0.48), availViewportH - minInspectorH)
+        Math.min(162, Math.round(kbAvailH * 0.45), kbAvailH - minInspectorH)
       );
       if (!state.lastMeta || !cw || !ch) {
-        el.stageViewport.style.height = `${Math.min(126, maxKbH)}px`;
+        el.stageViewport.style.height = `${Math.min(120, maxKbH)}px`;
         return;
       }
       const viewportW = el.stageViewport.clientWidth || window.innerWidth;
       const availW = Math.max(120, viewportW - 20);
       const idealImgH = (availW * ch) / cw;
       const padY = 40; // 上32px + 下8px
-      const minKbH = Math.min(110, maxKbH);
+      const minKbH = Math.min(108, maxKbH);
       const targetH = Math.max(minKbH, Math.min(maxKbH, Math.ceil(idealImgH + padY)));
       // キーボード表示中の文字入力による微細な再描画ではプレビュー枠の高さを揺らさない
       const currentH = parseFloat(el.stageViewport.style.height);
@@ -1724,7 +1779,7 @@
       return;
     }
 
-    mobileViewport.stageVvHeight = availViewportH;
+    mobileViewport.stageVvHeight = rawAvailH;
     if (!state.lastMeta || !cw || !ch) {
       el.stageViewport.style.height = '';
       return;
@@ -1734,7 +1789,7 @@
     const availW = Math.max(120, viewportW - 24);
     const idealImgH = (availW * ch) / cw;
     const padY = 54; // 上40px + 下14px
-    const maxH = Math.max(120, Math.min(Math.round(availViewportH * 0.44), availViewportH - 160));
+    const maxH = Math.max(120, Math.min(Math.round(rawAvailH * 0.44), rawAvailH - 160));
     const minH = Math.min(160, maxH);
     const targetH = Math.max(minH, Math.min(maxH, Math.ceil(idealImgH + padY)));
     el.stageViewport.style.height = `${targetH}px`;
@@ -3019,7 +3074,7 @@
       if (!isEditableInput(e.target)) return;
       clearTimeout(mobileViewport.inputFocusBlurTimer);
       if (isSmartphoneFooterHideTarget()) {
-        // 下部の保存・コピー帯は入力フォーカス直後から確実に非表示化（上部のレイアウト座標は動かさない）
+        // 下部の保存・コピー帯は入力フォーカス直後から確実に非表示化
         document.documentElement.classList.add('is-input-focused');
       }
       if (!isMobileLayout()) return;
@@ -3027,17 +3082,21 @@
       clearTimeout(mobileViewport.postCloseResetTimer);
       clearTimeout(mobileViewport.focusFallbackTimer);
 
-      if (mobileViewport.kbOpen) {
-        // すでにキーボード表示中（入力欄間の移動）は 1 フレームだけ可視位置を整える
+      // タッチ端末ではフォーカス直後に同期で省スペース配置＋入力欄引き上げを完了させ、
+      // iOS Safari が下部入力欄を追って画面全体を上へ押し上げるのを未然に防ぐ
+      if (isTouchDevice()) {
+        syncMobileViewport({ scrollInput: true });
+      } else {
         scheduleMobileViewportSync({ scrollInput: true });
-        return;
       }
 
-      // キーボード展開は visualViewport.resize が主導し、未発火端末のみ 1 回だけ安全確認
+      // キーボード展開完了後（Simeji 等サードパーティキーボードの遅延含む）に 1 回だけ最終位置を確認
       mobileViewport.focusFallbackTimer = setTimeout(() => {
-        if (isMobileLayout() && isEditableInput(document.activeElement)) {
-          scheduleMobileViewportSync({ scrollInput: true });
+        if (!isMobileLayout() || !isEditableInput(document.activeElement)) return;
+        if (window.scrollY !== 0 || window.scrollX !== 0) {
+          window.scrollTo(0, 0);
         }
+        scheduleMobileViewportSync({ scrollInput: true });
       }, 280);
     });
 
@@ -3049,14 +3108,17 @@
       mobileViewport.inputFocusBlurTimer = setTimeout(() => {
         if (!isEditableInput(document.activeElement)) {
           document.documentElement.classList.remove('is-input-focused');
+          if (isMobileLayout()) {
+            scheduleMobileViewportSync();
+          }
         }
-      }, 140);
+      }, 160);
       // 入力欄間の移動や iOS キーボード収納アニメーション完了を待ってから確認
       mobileViewport.blurCheckTimer = setTimeout(() => {
         if (isMobileLayout() && !isEditableInput(document.activeElement)) {
           scheduleMobileViewportSync();
         }
-      }, 320);
+      }, 340);
     });
 
     // 単一行入力欄で Enter / 完了 を押したらキーボードを閉じる
