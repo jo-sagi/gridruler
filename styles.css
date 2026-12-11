@@ -2025,12 +2025,17 @@ button:disabled {
     will-change: transform;
   }
 
-  :root.is-kb-open .topbar,
-  :root.is-kb-open .inspector-footer {
+  :root.is-kb-open .topbar {
     display: none;
   }
 
-  :root.is-kb-open .inspector-scroll {
+  :root.is-kb-open .inspector-footer,
+  :root.is-input-focused .inspector-footer {
+    display: none !important;
+  }
+
+  :root.is-kb-open .inspector-scroll,
+  :root.is-input-focused .inspector-scroll {
     padding-bottom: 32px;
   }
 
@@ -2079,6 +2084,13 @@ button:disabled {
 
   :root.is-kb-open .toast {
     bottom: 6px;
+  }
+}
+
+@media (pointer: coarse) and (max-height: 540px) {
+  :root.is-kb-open .inspector-footer,
+  :root.is-input-focused .inspector-footer {
+    display: none !important;
   }
 }
 

@@ -202,6 +202,7 @@
     stageSettleTimer: null,
     focusFallbackTimer: null,
     blurCheckTimer: null,
+    inputFocusBlurTimer: null,
     postCloseResetTimer: null,
   };
 
@@ -1401,6 +1402,15 @@
     return window.innerWidth <= 860;
   }
 
+  function isSmartphoneFooterHideTarget() {
+    if (isMobileLayout()) return true;
+    return Boolean(
+      window.matchMedia &&
+        window.matchMedia('(pointer: coarse)').matches &&
+        window.innerHeight <= 540
+    );
+  }
+
   function isEditableInput(node) {
     if (!node || node.nodeType !== 1) return false;
     if (node.tagName === 'TEXTAREA') return !node.disabled && !node.readOnly;
@@ -1462,6 +1472,7 @@
     clearTimeout(mobileViewport.stageSettleTimer);
     clearTimeout(mobileViewport.focusFallbackTimer);
     clearTimeout(mobileViewport.blurCheckTimer);
+    clearTimeout(mobileViewport.inputFocusBlurTimer);
     clearTimeout(mobileViewport.postCloseResetTimer);
     mobileViewport.pendingScrollInput = false;
     mobileViewport.pendingForceStage = false;
@@ -1485,6 +1496,9 @@
     root.style.removeProperty('--vv-height');
     root.style.removeProperty('--vv-top');
     root.classList.remove('is-kb-open');
+    if (!isSmartphoneFooterHideTarget()) {
+      root.classList.remove('is-input-focused');
+    }
     applyAppShellGeometry('', '');
     mobileViewport.kbOpen = false;
     mobileViewport.stageVvHeight = 0;
@@ -1542,10 +1556,13 @@
     }
 
     const vv = window.visualViewport;
-    const isPageZoomed = Boolean(vv && vv.scale && vv.scale > 1.05);
+    const vvScale = vv && vv.scale > 0 ? vv.scale : 1;
+    const isPageZoomed = vvScale > 1.05;
     const winW = window.innerWidth;
     const winH = window.innerHeight;
     const vvH = !isPageZoomed && vv && vv.height > 0 ? Math.round(vv.height) : winH;
+    const unzoomedVvH =
+      vv && vv.height > 0 ? Math.round(vv.height * vvScale) : winH;
     const maxOffsetTop = Math.max(0, winH - vvH);
     const rawVvTop = !isPageZoomed && vv ? Math.round(vv.offsetTop || 0) : 0;
     const vvTop = Math.max(0, Math.min(rawVvTop, maxOffsetTop));
@@ -1557,13 +1574,13 @@
       mobileViewport.restHeight = Math.max(vvH, winH);
     }
 
-    const iosLayoutGap = winH - vvH;
-    if (iosLayoutGap >= 100) {
-      mobileViewport.usesVisualViewportOnly = true;
-    }
-
     const activeEl = document.activeElement;
     const inputFocused = isEditableInput(activeEl);
+
+    const iosLayoutGap = winH - unzoomedVvH;
+    if (inputFocused && iosLayoutGap >= 100) {
+      mobileViewport.usesVisualViewportOnly = true;
+    }
 
     // 通常高さの安全な更新（キーボード縮小途中の値で汚染しない）
     if (!mobileViewport.kbOpen && !inputFocused && iosLayoutGap < 50) {
@@ -1572,7 +1589,7 @@
       mobileViewport.restHeight = vvH;
     }
 
-    const restGap = Math.max(0, mobileViewport.restHeight - vvH);
+    const restGap = Math.max(0, mobileViewport.restHeight - unzoomedVvH);
     const viewportClearlyShrunk = mobileViewport.usesVisualViewportOnly
       ? iosLayoutGap >= 110
       : iosLayoutGap >= 110 || restGap >= 120;
@@ -2999,7 +3016,13 @@
 
     // リサイズ・スマホ仮想キーボード追従（rAF 集約とヒステリシス制御で iOS Safari の荒ぶりを防止）
     document.addEventListener('focusin', (e) => {
-      if (!isMobileLayout() || !isEditableInput(e.target)) return;
+      if (!isEditableInput(e.target)) return;
+      clearTimeout(mobileViewport.inputFocusBlurTimer);
+      if (isSmartphoneFooterHideTarget()) {
+        // 下部の保存・コピー帯は入力フォーカス直後から確実に非表示化（上部のレイアウト座標は動かさない）
+        document.documentElement.classList.add('is-input-focused');
+      }
+      if (!isMobileLayout()) return;
       clearTimeout(mobileViewport.blurCheckTimer);
       clearTimeout(mobileViewport.postCloseResetTimer);
       clearTimeout(mobileViewport.focusFallbackTimer);
@@ -3022,6 +3045,12 @@
       if (!isEditableInput(e.target)) return;
       clearTimeout(mobileViewport.focusFallbackTimer);
       clearTimeout(mobileViewport.blurCheckTimer);
+      clearTimeout(mobileViewport.inputFocusBlurTimer);
+      mobileViewport.inputFocusBlurTimer = setTimeout(() => {
+        if (!isEditableInput(document.activeElement)) {
+          document.documentElement.classList.remove('is-input-focused');
+        }
+      }, 140);
       // 入力欄間の移動や iOS キーボード収納アニメーション完了を待ってから確認
       mobileViewport.blurCheckTimer = setTimeout(() => {
         if (isMobileLayout() && !isEditableInput(document.activeElement)) {
