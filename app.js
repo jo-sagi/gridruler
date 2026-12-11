@@ -136,7 +136,6 @@
     warningNotice: document.getElementById('warning-notice'),
 
     btnDownload: document.getElementById('btn-download'),
-    btnCopy: document.getElementById('btn-copy'),
 
     stageViewport: document.getElementById('stage-viewport'),
     emptyState: document.getElementById('empty-state'),
@@ -1382,7 +1381,6 @@
 
   function updateOutputButtons(enabled) {
     el.btnDownload.disabled = !enabled;
-    el.btnCopy.disabled = !enabled;
   }
 
   function updateStatusAndHints(meta) {
@@ -2123,7 +2121,6 @@
   }
 
   let isDownloadingPng = false;
-  let isCopyingPng = false;
 
   function isIosLikeDevice() {
     const ua = navigator.userAgent || '';
@@ -2181,7 +2178,7 @@
           try {
             // files のみ渡すことで iOS が画像単体と認識し「画像を保存」が標準表示される
             await navigator.share({ files: [pngFile] });
-            showToast('保存・共有が完了しました');
+            showToast('画像の保存・共有が完了しました');
             return;
           } catch (shareErr) {
             if (shareErr && shareErr.name === 'AbortError') {
@@ -2198,50 +2195,6 @@
     } finally {
       setLoading(false);
       isDownloadingPng = false;
-      updateOutputButtons(Boolean(state.lastMeta));
-    }
-  }
-
-  async function copyPngToClipboard() {
-    if (!state.lastMeta || isCopyingPng) return;
-    if (!navigator.clipboard || typeof window.ClipboardItem === 'undefined') {
-      showToast('このブラウザは画像のコピーに対応していません');
-      return;
-    }
-    isCopyingPng = true;
-    const isHeavyExport =
-      state.previewRenderScale < 1 ||
-      state.lastMeta.canvasWidth * state.lastMeta.canvasHeight > 4000000;
-    el.btnCopy.disabled = true;
-    if (isHeavyExport) {
-      setLoading(true, 'PNGを作成中...');
-    }
-
-    const buildBlob = async () => {
-      if (isHeavyExport) {
-        await new Promise((resolve) => requestAnimationFrame(resolve));
-      }
-      return exportFullResPngBlob();
-    };
-
-    try {
-      // Promise 版 ClipboardItem でジェスチャー権限を保ったままフル解像度生成する（Safari / Chrome 対応）
-      try {
-        await navigator.clipboard.write([new ClipboardItem({ 'image/png': buildBlob() })]);
-      } catch (promiseErr) {
-        if (promiseErr && promiseErr.name === 'TypeError') {
-          const blob = await buildBlob();
-          await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-        } else {
-          throw promiseErr;
-        }
-      }
-      showToast('画像をクリップボードにコピーしました');
-    } catch (_) {
-      showToast('クリップボードへのコピーに失敗しました（HTTPS環境でお試しください）');
-    } finally {
-      setLoading(false);
-      isCopyingPng = false;
       updateOutputButtons(Boolean(state.lastMeta));
     }
   }
@@ -2872,7 +2825,6 @@
 
     // 出力ボタン
     el.btnDownload.addEventListener('click', downloadPng);
-    el.btnCopy.addEventListener('click', copyPngToClipboard);
 
     // 画面に合わせる（慣性スクロール速度をゼロにして中央へピタッと止める）
     el.zoomFit.addEventListener('pointerdown', (e) => {

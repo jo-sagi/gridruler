@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=33">
+  <link rel="stylesheet" href="styles.css?v=34">
   <script>
     (function () {
       try {
@@ -27,7 +27,7 @@
     })();
   </script>
   <script defer src="grid-engine.js?v=30"></script>
-  <script defer src="app.js?v=35"></script>
+  <script defer src="app.js?v=38"></script>
 </head>
 <body>
   <div class="app-shell">
@@ -296,20 +296,13 @@
 
         <!-- 固定フッター：出力アクション -->
         <div class="inspector-footer">
-          <button type="button" id="btn-copy" class="btn-secondary btn-icon-text" disabled title="完成したPNG画像をクリップボードにコピー">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="9" y="9" width="13" height="13" rx="2"/>
-              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
-            </svg>
-            PNGをコピー
-          </button>
-          <button type="button" id="btn-download" class="btn-primary" disabled>
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <button type="button" id="btn-download" class="btn-primary btn-export-main" disabled>
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
               <polyline points="7 10 12 15 17 10"/>
               <line x1="12" y1="15" x2="12" y2="3"/>
             </svg>
-            PNGを保存
+            PNGを保存・共有
           </button>
         </div>
       </aside>
