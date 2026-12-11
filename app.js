@@ -2262,6 +2262,88 @@
       }
     });
 
+    // iOS Safari でのボタン連打・高速ダブルタップによるページ拡大を確実に抑止
+    // （2回目以降の短時間タップは preventDefault で拡大を止めつつ、ボタン自体の click は確実に発火させる）
+    let lastUiTouchEnd = 0;
+    let uiTouchStart = null;
+    let uiTouchMoved = false;
+    let uiMultiTouch = false;
+
+    document.addEventListener(
+      'touchstart',
+      (e) => {
+        if (e.touches.length > 1) {
+          uiMultiTouch = true;
+          uiTouchStart = null;
+          return;
+        }
+        uiMultiTouch = false;
+        uiTouchMoved = false;
+        const t = e.touches[0];
+        uiTouchStart = { x: t.clientX, y: t.clientY };
+      },
+      { passive: true }
+    );
+
+    document.addEventListener(
+      'touchmove',
+      (e) => {
+        if (!uiTouchStart || e.touches.length !== 1) return;
+        const t = e.touches[0];
+        if (Math.hypot(t.clientX - uiTouchStart.x, t.clientY - uiTouchStart.y) >= 10) {
+          uiTouchMoved = true;
+        }
+      },
+      { passive: true }
+    );
+
+    document.addEventListener(
+      'touchend',
+      (e) => {
+        const wasSingleTap = !uiMultiTouch && !uiTouchMoved && e.touches.length === 0 && e.changedTouches.length === 1;
+        uiTouchStart = null;
+        uiTouchMoved = false;
+        if (e.touches.length === 0) uiMultiTouch = false;
+        if (!wasSingleTap) return;
+
+        const target = e.target;
+        if (!target || target.nodeType !== 1) return;
+
+        // テキスト入力欄やカラーマップ・レンジスライダー・キャンバス本体はネイティブ／専用ハンドラへ委ねる
+        if (
+          isEditableInput(target) ||
+          target.closest('input[type="range"], #palette-sv, #palette-hue')
+        ) {
+          return;
+        }
+        const inCanvasStage = Boolean(target.closest('#canvas-stage'));
+        if (inCanvasStage) return;
+
+        const now = performance.now();
+        const isRapidTap = now - lastUiTouchEnd <= 450;
+        lastUiTouchEnd = now;
+
+        if (!isRapidTap) return;
+
+        // iOS Safari のダブルタップ拡大を OS レベルでキャンセル
+        if (e.cancelable) {
+          e.preventDefault();
+        }
+
+        // pointerdown で既に処理済みの専用ボタン（元画像・画面に合わせる）は二重発火させない
+        const clickable = target.closest('button, [role="button"]');
+        if (
+          clickable &&
+          !clickable.disabled &&
+          clickable !== el.btnCompare &&
+          clickable !== el.zoomFit
+        ) {
+          clickable.click();
+        }
+      },
+      { passive: false }
+    );
+
     // ドラッグ＆ドロップ（ステージ全体 & ヘッダーファイルチップ）
     const setupDropTarget = (target) => {
       if (!target) return;
