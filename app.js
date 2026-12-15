@@ -72,6 +72,10 @@
     isComparing: false,
     renderTimer: null,
     renderSeq: 0,
+
+    // 画像裏の隠れ白鷺のランダム位置比率（0..1、読込ごとに再抽選）
+    egretRandX: 0.5,
+    egretRandY: 0.5,
   };
 
   // DOM 要素参照
@@ -139,6 +143,7 @@
 
     stageViewport: document.getElementById('stage-viewport'),
     emptyState: document.getElementById('empty-state'),
+    stageEgretHidden: document.getElementById('stage-egret-hidden'),
     loadingOverlay: document.getElementById('loading-overlay'),
     loadingLabel: document.getElementById('loading-label'),
     canvasStage: document.getElementById('canvas-stage'),
@@ -952,6 +957,7 @@
     stageCache.dispH = 0;
     stageCache.lastShowFit = false;
     stageCache.lastPannable = false;
+    syncStageEgrets();
     el.zoomToolbar.classList.remove('is-visible');
     el.zoomToolbar.setAttribute('aria-hidden', 'true');
     el.zoomFit.tabIndex = -1;
@@ -1050,6 +1056,7 @@
       buildPreviewSource(decoded.source, decoded.w, decoded.h);
       state.compareSourceKey = `img:${Date.now()}:${decoded.w}x${decoded.h}`;
       state.outputNameEdited = false;
+      rollHiddenEgretPosition();
 
       resetViewToFit();
       updateFileCardUi();
@@ -1106,6 +1113,7 @@
       state.pdfPage = 1;
       state.pdfRenderedKey = '';
       state.outputNameEdited = false;
+      rollHiddenEgretPosition();
 
       resetViewToFit();
       await renderPdfCurrentPage();
@@ -1277,6 +1285,7 @@
     buildPreviewSource(c, w, h);
     state.compareSourceKey = `sample:${Date.now()}`;
     state.outputNameEdited = false;
+    rollHiddenEgretPosition();
 
     // サンプル画像は縦19マス（横36マス・間隔20 / 横幅720 / 縦幅380）をデフォルトにする
     settings.countAxis = 'rows';
@@ -1380,6 +1389,7 @@
       positionCompareOverlay(meta);
       syncMobileStageHeight({ fromRender: true });
       applyCanvasTransform();
+      syncStageEgrets();
     } catch (err) {
       if (seq !== state.renderSeq) return;
       state.lastMeta = null;
@@ -1938,6 +1948,193 @@
     );
   }
 
+  const egretRippleTimers = new WeakMap();
+  let isHiddenEgretHovered = false;
+
+  function rollHiddenEgretPosition() {
+    state.egretRandX = Math.random();
+    state.egretRandY = Math.random();
+  }
+
+  function positionHiddenEgret(stageW, stageH, fitScale) {
+    if (!el.stageEgretHidden || !state.lastMeta) return;
+    const cw = el.previewCanvas.width;
+    const ch = el.previewCanvas.height;
+    if (!cw || !ch) return;
+
+    const sw = typeof stageW === 'number' && stageW > 0 ? stageW : el.canvasStage.clientWidth;
+    const sh = typeof stageH === 'number' && stageH > 0 ? stageH : el.canvasStage.clientHeight;
+    if (!sw || !sh) return;
+
+    const fs = typeof fitScale === 'number' && fitScale > 0 ? fitScale : computeFitScale(sw, sh);
+    const fitW = cw * fs;
+    const fitH = ch * fs;
+    const isMobile = isMobileLayout();
+    const isKbOpen = isMobile && mobileViewport.kbOpen;
+    const offsetY = isKbOpen ? 0 : isMobile ? -13 : 10;
+
+    const centerX = sw / 2;
+    const centerY = sh / 2 - offsetY;
+    const imgLeft = centerX - fitW / 2;
+    const imgRight = centerX + fitW / 2;
+    const imgTop = centerY - fitH / 2;
+    const imgBottom = centerY + fitH / 2;
+
+    // 初期表示の画像裏に確実に収まりつつ、上部バー・右下ボタンと重なりにくい範囲へランダム配置
+    const half = isMobile ? 18 : 22;
+    const topSafe = isKbOpen ? 10 : isMobile ? 44 : 56;
+    const minX = Math.max(half + 10, imgLeft + half);
+    const maxX = Math.min(sw - half - 10, imgRight - half);
+    const minY = Math.max(topSafe + half, imgTop + half);
+    const maxY = Math.min(sh - half - 16, imgBottom - half);
+
+    let x = minX <= maxX ? minX + state.egretRandX * (maxX - minX) : centerX;
+    let y = minY <= maxY ? minY + state.egretRandY * (maxY - minY) : centerY;
+
+    const fitBtnAvoidW = isMobile ? 126 : 148;
+    const fitBtnAvoidH = isMobile ? 54 : 74;
+    if (x > sw - fitBtnAvoidW && y > sh - fitBtnAvoidH && minY < sh - fitBtnAvoidH) {
+      y = Math.max(minY, sh - fitBtnAvoidH);
+    }
+
+    el.stageEgretHidden.style.left = `${Math.round(x)}px`;
+    el.stageEgretHidden.style.top = `${Math.round(y)}px`;
+  }
+
+  function setHiddenEgretHover(active) {
+    const next = Boolean(active);
+    if (isHiddenEgretHovered === next) return;
+    isHiddenEgretHovered = next;
+    if (el.stageEgretHidden) {
+      el.stageEgretHidden.classList.toggle('is-hovered', next);
+    }
+    if (el.canvasStage) {
+      el.canvasStage.classList.toggle('is-egret-hover', next);
+    }
+  }
+
+  function syncStageEgrets() {
+    const hasImage = Boolean(state.lastMeta);
+    if (el.stageEgretHidden) {
+      el.stageEgretHidden.classList.toggle('is-hidden', !hasImage);
+      if (!hasImage) {
+        el.stageEgretHidden.classList.remove('is-concealed');
+        setHiddenEgretHover(false);
+      } else {
+        positionHiddenEgret();
+        // 極端に細長い画像が中央に収まっている間は裏からはみ出さないよう隠す
+        const isTinyCentered =
+          isViewNearCenter() &&
+          stageCache.dispW > 0 &&
+          stageCache.dispH > 0 &&
+          (stageCache.dispW < 38 || stageCache.dispH < 38);
+        el.stageEgretHidden.classList.toggle('is-concealed', isTinyCentered);
+        if (isTinyCentered) setHiddenEgretHover(false);
+      }
+    }
+  }
+
+  function isPointOverVisibleHiddenEgret(clientX, clientY) {
+    if (
+      !state.lastMeta ||
+      !el.stageEgretHidden ||
+      el.stageEgretHidden.classList.contains('is-hidden') ||
+      el.stageEgretHidden.classList.contains('is-concealed')
+    ) {
+      return false;
+    }
+    const egretRect = el.stageEgretHidden.getBoundingClientRect();
+    if (egretRect.width <= 0 || egretRect.height <= 0) return false;
+    const hitPad = 10;
+    if (
+      clientX < egretRect.left - hitPad ||
+      clientX > egretRect.right + hitPad ||
+      clientY < egretRect.top - hitPad ||
+      clientY > egretRect.bottom + hitPad
+    ) {
+      return false;
+    }
+    // 画像が上に重なっている領域は隠れているため反応させない
+    const imgRect = el.previewCanvas.getBoundingClientRect();
+    if (
+      imgRect.width > 0 &&
+      imgRect.height > 0 &&
+      clientX >= imgRect.left &&
+      clientX <= imgRect.right &&
+      clientY >= imgRect.top &&
+      clientY <= imgRect.bottom
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  function triggerEgretRipple(egretEl) {
+    if (!egretEl) return;
+
+    const prevTimers = egretRippleTimers.get(egretEl);
+    if (prevTimers) {
+      clearTimeout(prevTimers.pulse);
+      clearTimeout(prevTimers.glow);
+    }
+
+    egretEl.classList.remove('is-water-pulse');
+    void egretEl.offsetWidth;
+    egretEl.classList.add('is-water-pulse', 'is-rippling');
+
+    const pulseTimer = setTimeout(() => {
+      egretEl.classList.remove('is-water-pulse');
+    }, 1040);
+    const glowTimer = setTimeout(() => {
+      egretEl.classList.remove('is-rippling');
+    }, 1520);
+    egretRippleTimers.set(egretEl, { pulse: pulseTimer, glow: glowTimer });
+
+    const rippleHost = egretEl.querySelector('.egret-ripples');
+    if (!rippleHost) return;
+
+    const svgNS = 'http://www.w3.org/2000/svg';
+    const spawnWave = (isSecondary) => {
+      while (rippleHost.childElementCount >= 6) {
+        rippleHost.firstElementChild.remove();
+      }
+      const waveSvg = document.createElementNS(svgNS, 'svg');
+      waveSvg.setAttribute('viewBox', '0 0 120 42');
+      waveSvg.setAttribute('aria-hidden', 'true');
+      waveSvg.setAttribute(
+        'class',
+        isSecondary ? 'egret-ripple-svg is-secondary' : 'egret-ripple-svg'
+      );
+
+      const g = document.createElementNS(svgNS, 'g');
+      g.setAttribute('transform', 'translate(60 21)');
+
+      const ellipse = document.createElementNS(svgNS, 'ellipse');
+      ellipse.setAttribute('class', 'egret-ripple-ring');
+      ellipse.setAttribute('cx', '0');
+      ellipse.setAttribute('cy', '0');
+      ellipse.setAttribute('rx', '16');
+      ellipse.setAttribute('ry', '4.4');
+      ellipse.setAttribute('vector-effect', 'non-scaling-stroke');
+
+      g.appendChild(ellipse);
+      waveSvg.appendChild(g);
+      rippleHost.appendChild(waveSvg);
+
+      let removed = false;
+      const cleanup = () => {
+        if (removed) return;
+        removed = true;
+        waveSvg.remove();
+      };
+      ellipse.addEventListener('animationend', cleanup, { once: true });
+      setTimeout(cleanup, isSecondary ? 1750 : 1400);
+    };
+
+    spawnWave(false);
+    spawnWave(true);
+  }
+
   function updateFitButtonVisibility() {
     if (!state.lastMeta) {
       if (stageCache.lastShowFit !== false) {
@@ -1952,6 +2149,14 @@
     const isScaleChanged =
       state.zoomMode === 'manual' && Math.abs(state.zoomScale - fitScale) > fitScale * 0.01;
     const isPannedAway = !isViewNearCenter();
+    if (el.stageEgretHidden) {
+      const isTinyCentered =
+        !isPannedAway &&
+        stageCache.dispW > 0 &&
+        stageCache.dispH > 0 &&
+        (stageCache.dispW < 38 || stageCache.dispH < 38);
+      el.stageEgretHidden.classList.toggle('is-concealed', isTinyCentered);
+    }
     const showFit = isScaleChanged || isPannedAway;
     if (stageCache.lastShowFit !== showFit) {
       stageCache.lastShowFit = showFit;
@@ -2022,8 +2227,9 @@
     const shouldRecenter =
       state.zoomMode === 'fit' && (state.needsRecenter || (!hasAnchor && isViewNearCenter()));
 
-    const padX = Math.max(32, Math.ceil(stageW / 2));
-    const padY = Math.max(32, Math.ceil(stageH / 2));
+    const extraPad = isMobileLayout() ? 52 : 76;
+    const padX = Math.max(32, Math.ceil(stageW / 2) + extraPad);
+    const padY = Math.max(32, Math.ceil(stageH / 2) + extraPad);
     const displayW = Math.max(1, Math.round(cw * scale));
     const displayH = Math.max(1, Math.round(ch * scale));
 
@@ -2058,6 +2264,7 @@
       el.canvasStage.scrollTop = Math.max(0, nextScrollTop);
     }
 
+    positionHiddenEgret(stageW, stageH, fitScale);
     updateFitButtonVisibility();
     updatePannableState(metrics.canScroll);
   }
@@ -2387,6 +2594,14 @@
           if (isEditableInput(document.activeElement)) {
             lastStageTapTime = 0;
             lastStageTapPos = null;
+            return;
+          }
+          // 画像をずらして現れた裏側の白鷺をタップした場合は足元の波紋アニメーションを発火
+          if (isPointOverVisibleHiddenEgret(touch.clientX, touch.clientY)) {
+            if (e.cancelable) e.preventDefault();
+            lastStageTapTime = 0;
+            lastStageTapPos = null;
+            triggerEgretRipple(el.stageEgretHidden);
             return;
           }
           const isStageDoubleTap =
@@ -3053,6 +3268,7 @@
     // ダブルクリックで画面に合わせる ↔ 100%（または200%）切替
     el.canvasStage.addEventListener('dblclick', (e) => {
       if (!state.lastMeta) return;
+      if (isPointOverVisibleHiddenEgret(e.clientX, e.clientY)) return;
       if (state.zoomMode === 'fit' && isViewNearCenter()) {
         clearScrollMomentumLock();
         const fitScale = computeFitScale();
@@ -3105,13 +3321,12 @@
     );
 
     // ドラッグパン（マウス操作でスクロール位置を1:1移動。タッチ1本指はネイティブ慣性スクロールに任せる）
+    let panMoved = false;
+    let panDownOverEgret = false;
+
     el.canvasStage.addEventListener('pointerdown', (e) => {
       clearScrollMomentumLock();
       if (e.pointerType === 'touch' || e.button !== 0 || !state.lastMeta) return;
-      const canScroll =
-        el.canvasStage.scrollWidth > el.canvasStage.clientWidth + 1 ||
-        el.canvasStage.scrollHeight > el.canvasStage.clientHeight + 1;
-      if (!canScroll) return;
 
       // スクロールバー上の操作はブラウザに任せる
       const rect = el.canvasStage.getBoundingClientRect();
@@ -3122,30 +3337,73 @@
         return;
       }
 
+      panDownOverEgret = isPointOverVisibleHiddenEgret(e.clientX, e.clientY);
+      panMoved = false;
+
+      const canScroll =
+        el.canvasStage.scrollWidth > el.canvasStage.clientWidth + 1 ||
+        el.canvasStage.scrollHeight > el.canvasStage.clientHeight + 1;
+      if (!canScroll && !panDownOverEgret) return;
+
       state.isPanning = true;
       state.panStartX = e.clientX;
       state.panStartY = e.clientY;
       state.panStartScrollLeft = el.canvasStage.scrollLeft;
       state.panStartScrollTop = el.canvasStage.scrollTop;
-      el.canvasStage.classList.add('is-panning');
+      if (!panDownOverEgret) {
+        el.canvasStage.classList.add('is-panning');
+      }
       try {
         el.canvasStage.setPointerCapture(e.pointerId);
       } catch (_) {}
     });
 
     el.canvasStage.addEventListener('pointermove', (e) => {
-      if (!state.isPanning) return;
-      el.canvasStage.scrollLeft = state.panStartScrollLeft - (e.clientX - state.panStartX);
-      el.canvasStage.scrollTop = state.panStartScrollTop - (e.clientY - state.panStartY);
+      if (!state.isPanning) {
+        if (e.pointerType !== 'touch' && state.lastMeta) {
+          setHiddenEgretHover(isPointOverVisibleHiddenEgret(e.clientX, e.clientY));
+        }
+        return;
+      }
+      const dx = e.clientX - state.panStartX;
+      const dy = e.clientY - state.panStartY;
+      if (!panMoved && Math.hypot(dx, dy) >= 5) {
+        panMoved = true;
+        setHiddenEgretHover(false);
+        el.canvasStage.classList.add('is-panning');
+      }
+      if (panMoved || !panDownOverEgret) {
+        el.canvasStage.scrollLeft = state.panStartScrollLeft - dx;
+        el.canvasStage.scrollTop = state.panStartScrollTop - dy;
+      }
     });
 
-    const endPan = () => {
+    const endPan = (e) => {
       if (!state.isPanning) return;
+      const wasClick = e && e.type === 'pointerup' && !panMoved && e.pointerType !== 'touch';
+      const clickX = e ? e.clientX : 0;
+      const clickY = e ? e.clientY : 0;
+      const startedOnEgret = panDownOverEgret;
       state.isPanning = false;
+      panMoved = false;
+      panDownOverEgret = false;
       el.canvasStage.classList.remove('is-panning');
+      if (wasClick && (startedOnEgret || isPointOverVisibleHiddenEgret(clickX, clickY))) {
+        if (isPointOverVisibleHiddenEgret(clickX, clickY)) {
+          triggerEgretRipple(el.stageEgretHidden);
+        }
+      }
+      if (e && e.pointerType !== 'touch' && state.lastMeta) {
+        setHiddenEgretHover(isPointOverVisibleHiddenEgret(clickX, clickY));
+      }
     };
     el.canvasStage.addEventListener('pointerup', endPan);
     el.canvasStage.addEventListener('pointercancel', endPan);
+    el.canvasStage.addEventListener('pointerleave', () => {
+      if (!state.isPanning) {
+        setHiddenEgretHover(false);
+      }
+    });
 
     // スマホ向け 2本指ピンチズーム（rAF 集約で毎フレーム 1 回に抑えて滑らかに拡大縮小）
     let pinchActive = false;
@@ -3384,6 +3642,7 @@
   async function init() {
     applyTheme(getCurrentTheme(), false);
     syncUiFromSettings();
+    syncStageEgrets();
     bindEvents();
     syncMobileViewport();
     await ensureWebFontReady();
