@@ -1,6 +1,6 @@
 {
-  "name": "GridRuler",
-  "short_name": "GridRuler",
+  "name": "格子引き",
+  "short_name": "格子引き",
   "start_url": "/gridruler/",
   "scope": "/gridruler/",
   "display": "browser",

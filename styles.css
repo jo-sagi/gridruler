@@ -304,19 +304,7 @@ button:disabled {
   align-items: baseline;
   font-size: 14.5px;
   font-weight: 600;
-  letter-spacing: -0.01em;
-}
-
-.brand-sub {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text-secondary);
-}
-
-.brand-slash {
-  margin: 0 5px;
-  color: var(--text-muted);
-  font-weight: 400;
+  letter-spacing: 0.02em;
 }
 
 .topbar-actions {
@@ -2053,16 +2041,8 @@ button:disabled {
   }
 
   .brand-title {
-    font-size: 13px;
+    font-size: 13.5px;
     white-space: nowrap;
-  }
-
-  .brand-sub {
-    font-size: 11px;
-  }
-
-  .brand-slash {
-    margin: 0 3px;
   }
 
   .topbar-sample-btn {
@@ -2415,10 +2395,6 @@ button:disabled {
 }
 
 @media (max-width: 355px) {
-  .brand-sub {
-    display: none;
-  }
-
   .seg-btn {
     padding: 0 6px;
     font-size: 10.5px;
